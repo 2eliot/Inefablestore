@@ -3835,12 +3835,41 @@ def _game_script_request(method: str, endpoint_path: str, payload=None, timeout=
         return None, {"success": False, "error": f"Error conectando al Game Script: {str(exc)}"}
 
 
+def _remote_is_dynamic_game(unit):
+    """True si el paquete remoto es un juego dinámico de Revendedores (product_id > 0).
+    Los juegos stock usan product_id negativo (-(200 + id)) y Free Fire ID es -1."""
+    try:
+        return int(unit.get("remote_product_id")) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _unit_delivery_source(unit):
     if bool(unit.get("direct_to_script")):
         return "game_script_direct"
     if bool(unit.get("direct_to_pin")):
+        # Gift cards de juegos dinámicos (ej. Roblox Gift Card): /api/connection/pin-purchase
+        # solo conoce los juegos stock, así que van por la API de recargas, que devuelve
+        # el código en redeemed_pin (ver _pin_result_from_rev).
+        if _remote_is_dynamic_game(unit):
+            return "revendedores_api"
         return "connection_api_pin"
     return "revendedores_api"
+
+
+def _pin_result_from_rev(unit, payload):
+    """Para una gift card (direct_to_pin) entregada por la API de Revendedores, saca
+    el/los código(s) de redeemed_pin. {} si la unidad no es gift card o no hay código."""
+    if not bool(unit.get("direct_to_pin")):
+        return {}
+    raw = str((payload or {}).get("redeemed_pin") or "").strip()
+    if not raw:
+        return {}
+    codes = [c.strip() for c in re.split(r"[\r\n,]+", raw) if c.strip()]
+    if not codes:
+        return {}
+    return {"pin_code": ", ".join(codes), "pins": codes,
+            "player_name": f"PIN: {', '.join(codes)}"}
 
 
 def _automation_source_from_units(units):
@@ -8448,13 +8477,25 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
                     if api_data is None:
                         api_data = {"ok": False, "error": response_error or "No se pudo conectar con Revendedores"}
                     if api_data.get("ok"):
-                        _apply_dispatch_result_to_unit(unit, {
-                            "status": "completed",
-                            "player_name": api_data.get("player_name"),
-                            "reference_no": api_data.get("reference_no"),
-                            "remaining_balance": api_data.get("remaining_balance"),
-                            "provider": "revendedores_api",
-                        })
+                        pin_result = _pin_result_from_rev(unit, api_data)
+                        if bool(unit.get("direct_to_pin")) and not pin_result:
+                            # Gift card cobrada sin código en la respuesta: no se da por
+                            # entregada; la auto-verificación lo recoge de order-status.
+                            _apply_dispatch_result_to_unit(unit, {
+                                "status": "processing",
+                                "reference_no": api_data.get("reference_no"),
+                                "remaining_balance": api_data.get("remaining_balance"),
+                                "provider": "revendedores_api",
+                            })
+                        else:
+                            _apply_dispatch_result_to_unit(unit, {
+                                "status": "completed",
+                                "player_name": api_data.get("player_name"),
+                                "reference_no": api_data.get("reference_no"),
+                                "remaining_balance": api_data.get("remaining_balance"),
+                                "provider": "revendedores_api",
+                                **pin_result,
+                            })
                     else:
                         unit_status = str(api_data.get("purchase_status") or api_data.get("status") or "").strip().lower()
                         unit_error = str(api_data.get("error") or api_data.get("message") or "Recarga no completada en Revendedores")
@@ -15686,10 +15727,19 @@ def _verify_order_processing_units_locked(o):
         rev_order = data.get("order", {}) or {}
         unit["last_checked_at"] = datetime.utcnow().isoformat()
         if found and rev_status == "completada":
+            pin_result = _pin_result_from_rev(unit, rev_order)
+            if bool(unit.get("direct_to_pin")) and not pin_result and not unit.get("pin_code"):
+                # Gift card completada pero el código todavía no está: se vuelve a mirar luego
+                unit["status"] = "processing"
+                continue
             unit["status"] = "completed"
             unit["player_name"] = str(rev_order.get("player_name") or unit.get("player_name") or "")
             unit["reference_no"] = str(rev_order.get("reference_no") or unit.get("reference_no") or "")
             unit["error"] = ""
+            if pin_result:
+                unit["pin_code"] = pin_result["pin_code"]
+                unit["pins"] = pin_result["pins"]
+                unit["player_name"] = pin_result["player_name"]
         elif found and rev_status == "fallida":
             unit["status"] = "failed"
             unit["error"] = str(rev_order.get("error") or unit.get("error") or "Recarga falló en Revendedores")
