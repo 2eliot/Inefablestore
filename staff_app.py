@@ -27,6 +27,7 @@ from functools import wraps
 
 from flask import g as flask_g
 from flask import jsonify, request
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -42,6 +43,8 @@ _VE = timezone(timedelta(hours=-4))
 # Clave base del candado por referencia (pg_advisory_xact_lock); no choca con los
 # candados 9110xx de los hilos ni con el de despacho por orden (5.000.000.000 + id).
 _REF_LOCK_BASE = 7_300_000_000
+IVA_MODES = ("precio", "incluido", "ganancia")
+_WEEKDAYS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
 
 
 def _digits(value) -> str:
@@ -141,13 +144,40 @@ def init_staff(app, db, store):
         result_message = db.Column(db.String(400), default="")
         released_by = db.Column(db.String(60), default="")
         released_at = db.Column(db.DateTime, nullable=True)
+        # Ganancia del vendedor: costo total congelado al vender (catálogo) o
+        # ganancia neta del paquete manual elegido.
+        cost_usd = db.Column(db.Float, nullable=True)
+        manual_profit_usd = db.Column(db.Float, nullable=True)
+        manual_package_id = db.Column(db.Integer, nullable=True)
+
+    class StaffManualPackage(db.Model):
+        """Paquete de recarga manual con su ganancia neta (lo crean los vendedores)."""
+        __tablename__ = "staff_manual_packages"
+        id = db.Column(db.Integer, primary_key=True)
+        name = db.Column(db.String(120), nullable=False)
+        profit_usd = db.Column(db.Float, default=0.0)
+        active = db.Column(db.Boolean, default=True)
+        created_by_id = db.Column(db.Integer, nullable=True)
+        created_by = db.Column(db.String(60), default="")
+        created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     with app.app_context():
-        for model in (StaffProfile, StaffSession, StaffLookup, StaffRefTag):
+        for model in (StaffProfile, StaffSession, StaffLookup, StaffRefTag, StaffManualPackage):
             try:
                 model.__table__.create(db.engine, checkfirst=True)
             except Exception:
                 pass  # otro worker la creó a la vez
+        try:
+            have = {c["name"] for c in sa_inspect(db.engine).get_columns("staff_ref_tags")}
+            for col, ddl in (("cost_usd", "FLOAT"), ("manual_profit_usd", "FLOAT"), ("manual_package_id", "INTEGER")):
+                if col not in have:
+                    try:
+                        db.session.execute(text(f"ALTER TABLE staff_ref_tags ADD COLUMN {col} {ddl}"))
+                        db.session.commit()
+                    except Exception:
+                        db.session.rollback()  # otro worker la añadió a la vez
+        except Exception:
+            db.session.rollback()
         try:
             boot_pw = (os.environ.get("STAFF_ADMIN_PASSWORD") or "").strip()
             if len(boot_pw) >= MIN_PASSWORD_LENGTH and StaffProfile.query.count() == 0:
@@ -285,6 +315,79 @@ def init_staff(app, db, store):
                 StaffSession.query.filter_by(profile_id=p.id).delete(synchronize_session=False)
         db.session.commit()
         return jsonify({"ok": True, "profile": _profile_json(p)})
+
+    # ------------------------------------------------------ ganancia por venta
+    def _earn_settings() -> dict:
+        """Descuento opcional sobre la ganancia. Por defecto 0: la comisión del
+        banco la paga el cliente aparte y no entra como ganancia."""
+        try:
+            pct = float(F("get_config_value")("staff_iva_percent", "0") or 0)
+        except Exception:
+            pct = 0.0
+        mode = str(F("get_config_value")("staff_iva_mode", "precio") or "precio")
+        return {"iva_percent": max(pct, 0.0), "iva_mode": mode if mode in IVA_MODES else "precio"}
+
+    def _remote_costs() -> dict:
+        """{store_item_id: precio en Revendedores} según el catálogo sincronizado."""
+        out = {}
+        try:
+            Catalog = store["RevendedoresCatalogItem"]
+            prices = {}
+            for c in Catalog.query.all():
+                try:
+                    price = float((json.loads(c.raw_json or "{}") or {}).get("price") or 0)
+                except Exception:
+                    price = 0.0
+                if price > 0:
+                    prices[(c.remote_product_id, c.remote_package_id)] = price
+            for m in RevendedoresItemMapping.query.filter(RevendedoresItemMapping.active == True).all():  # noqa: E712
+                price = prices.get((m.remote_product_id, m.remote_package_id))
+                if price:
+                    out[m.store_item_id] = price
+        except Exception:
+            db.session.rollback()
+        return out
+
+    def _item_cost(item, remote=None):
+        """Costo por unidad: SIEMPRE el precio de Revendedores (catálogo). Solo si
+        el paquete no está conectado a Revendedores se usa el costo del panel.
+        None = sin costo conocido."""
+        price = (remote if remote is not None else _remote_costs()).get(item.id)
+        if price:
+            return float(price)
+        saved = float(item.profit_net_usd or 0.0)
+        return saved if saved > 0 else None
+
+    def _lines_cost(lines):
+        remote = _remote_costs()
+        total = 0.0
+        for it, q in lines:
+            cost = _item_cost(it, remote)
+            if cost is None:
+                return None
+            total += cost * q
+        return round(total, 4)
+
+    def _profit_parts(price, cost, settings) -> dict:
+        if cost is None:
+            return {"price_usd": round(price, 2), "cost_usd": None, "iva_usd": 0.0, "profit_usd": 0.0,
+                    "cost_missing": True}
+        pct = settings["iva_percent"] / 100.0
+        if settings["iva_mode"] == "incluido":
+            iva = price - price / (1 + pct)
+        elif settings["iva_mode"] == "ganancia":
+            iva = max(price - cost, 0.0) * pct
+        else:
+            iva = price * pct
+        return {"price_usd": round(price, 2), "cost_usd": round(cost, 4), "iva_usd": round(iva, 4),
+                "profit_usd": round(price - cost - iva, 4), "cost_missing": False}
+
+    def _tag_profit(tag, settings=None) -> dict:
+        if tag.order_id is None:  # recarga manual: ganancia neta del paquete elegido
+            profit = tag.manual_profit_usd
+            return {"price_usd": 0.0, "cost_usd": None, "iva_usd": 0.0,
+                    "profit_usd": round(float(profit), 2) if profit is not None else None, "cost_missing": False}
+        return _profit_parts(float(tag.price_usd or 0.0), tag.cost_usd, settings or _earn_settings())
 
     # ---------------------------------------------------------------- catálogo
     def _fee_bs(amount_bs) -> int:
@@ -633,7 +736,7 @@ def init_staff(app, db, store):
             "customer_id": tag.customer_id, "customer_zone": tag.customer_zone, "player_nick": tag.player_nick,
             "price_usd": tag.price_usd, "expected_bs": tag.expected_bs, "paid_bs": tag.paid_bs,
             "amount_short": bool(tag.amount_short), "when": _ve_text(tag.created_at),
-            "units": units_out, "pins": pins,
+            "units": units_out, "pins": pins, "profit_usd": _tag_profit(tag)["profit_usd"],
         }
 
     def _start_sale_thread(order_id: int, lookup_verified: bool, verification_id: str, bank_amount):
@@ -794,6 +897,7 @@ def init_staff(app, db, store):
                 game_name=pkg.name or "", item_title=items_title, qty=qty, customer_id=customer_id,
                 customer_zone=customer_zone, player_nick=nick[:200], price_usd=price_usd,
                 expected_bs=float(expected_bs), paid_bs=bank_amount, amount_short=bool(amount_short),
+                cost_usd=_lines_cost(lines),
             )
             db.session.add(tag)
             lookup.used_order_id = order.id
@@ -823,6 +927,18 @@ def init_staff(app, db, store):
         if existing is not None:
             return jsonify({"ok": True, "sale": _sale_state(existing), "repeated": True})
         description = " ".join(str(data.get("description") or "").split())[:200]
+        manual_pkg = None
+        if data.get("manual_package_id") not in (None, "", 0):
+            try:
+                manual_pkg = StaffManualPackage.query.get(int(data.get("manual_package_id")))
+            except (TypeError, ValueError):
+                manual_pkg = None
+            if manual_pkg is None or not manual_pkg.active:
+                return _err("Ese paquete manual ya no está disponible")
+            if len(description) < 3:
+                description = manual_pkg.name[:200]
+            elif description != manual_pkg.name:
+                description = f"{manual_pkg.name} — {description}"[:200]
         if len(description) < 3:
             return _err("Escribe qué se recargó")
         customer_id = str(data.get("customer_id") or "").strip()[:120]
@@ -850,6 +966,8 @@ def init_staff(app, db, store):
                 profile_id=profile.id, channel=profile.name, order_id=None, store_package_id=None,
                 game_name="Recarga manual", item_title=description, qty=1, customer_id=customer_id,
                 paid_bs=bank_amount, expected_bs=0.0, price_usd=0.0, result_state="manual_lista",
+                manual_package_id=manual_pkg.id if manual_pkg is not None else None,
+                manual_profit_usd=float(manual_pkg.profit_usd or 0.0) if manual_pkg is not None else None,
                 result_message="Recarga manual registrada" + ("" if verified else " (pago sin confirmar en el banco)"),
             )
             db.session.add(tag)
@@ -906,7 +1024,7 @@ def init_staff(app, db, store):
             "game": tag.game_name, "item": tag.item_title, "qty": tag.qty, "customer_id": tag.customer_id,
             "customer_zone": tag.customer_zone, "player_nick": tag.player_nick, "price_usd": tag.price_usd,
             "expected_bs": tag.expected_bs, "paid_bs": tag.paid_bs, "amount_short": bool(tag.amount_short),
-            "when": _ve_text(tag.created_at), "units": [], "pins": [],
+            "when": _ve_text(tag.created_at), "units": [], "pins": [], "profit_usd": _tag_profit(tag)["profit_usd"],
         }
 
     @app.route("/staff/api/admin/tags/<int:tag_id>/release", methods=["POST"])
@@ -928,6 +1046,187 @@ def init_staff(app, db, store):
         tag.status, tag.released_by, tag.released_at = "liberada", flask_g.staff.name, datetime.utcnow()
         db.session.commit()
         return jsonify({"ok": True, "sale": _sale_state(tag)})
+
+    # ---------------------------------------------------------------- ganancias
+    def _manual_pkg_json(p) -> dict:
+        me = getattr(flask_g, "staff", None)
+        can_edit = bool(me and (me.is_admin or me.id == p.created_by_id))
+        return {"id": p.id, "name": p.name, "profit_usd": round(float(p.profit_usd or 0), 2),
+                "active": bool(p.active), "created_by": p.created_by or "", "can_edit": can_edit}
+
+    def _parse_manual_pkg(data, *, partial=False):
+        out = {}
+        if "name" in data or not partial:
+            name = " ".join(str(data.get("name") or "").split())[:120]
+            if len(name) < 3:
+                return None, "Escribe el nombre del paquete"
+            out["name"] = name
+        if "profit_usd" in data or not partial:
+            try:
+                profit = round(float(str(data.get("profit_usd")).replace(",", ".")), 2)
+            except (TypeError, ValueError):
+                return None, "Ganancia inválida"
+            if not (0 <= profit <= 500):
+                return None, "La ganancia debe estar entre 0 y 500 USD"
+            out["profit_usd"] = profit
+        if "active" in data:
+            out["active"] = bool(data.get("active"))
+        return out, ""
+
+    @app.route("/staff/api/manual-packages", methods=["GET"])
+    @staff_auth()
+    def staff_manual_packages():
+        rows = StaffManualPackage.query.filter_by(active=True).order_by(StaffManualPackage.name.asc()).all()
+        return jsonify({"ok": True, "packages": [_manual_pkg_json(p) for p in rows]})
+
+    @app.route("/staff/api/manual-packages", methods=["POST"])
+    @staff_auth()
+    def staff_manual_package_create():
+        vals, error = _parse_manual_pkg(request.get_json(silent=True) or {})
+        if vals is None:
+            return _err(error)
+        if StaffManualPackage.query.filter(db.func.lower(StaffManualPackage.name) == vals["name"].lower(),
+                                           StaffManualPackage.active == True).first():  # noqa: E712
+            return _err("Ya existe un paquete manual con ese nombre")
+        p = StaffManualPackage(name=vals["name"], profit_usd=vals["profit_usd"], active=True,
+                               created_by_id=flask_g.staff.id, created_by=flask_g.staff.name)
+        db.session.add(p)
+        db.session.commit()
+        return jsonify({"ok": True, "package": _manual_pkg_json(p)})
+
+    @app.route("/staff/api/manual-packages/<int:pid>", methods=["POST"])
+    @staff_auth()
+    def staff_manual_package_update(pid: int):
+        p = StaffManualPackage.query.get(pid)
+        if not p:
+            return _err("No existe", 404)
+        if not (flask_g.staff.is_admin or flask_g.staff.id == p.created_by_id):
+            return _err("Solo quien lo creó o el administrador puede cambiarlo", 403)
+        vals, error = _parse_manual_pkg(request.get_json(silent=True) or {}, partial=True)
+        if vals is None:
+            return _err(error)
+        for key, value in vals.items():
+            setattr(p, key, value)
+        db.session.commit()
+        return jsonify({"ok": True, "package": _manual_pkg_json(p)})
+
+    @app.route("/staff/api/admin/earnings/settings", methods=["POST"])
+    @staff_auth(admin=True)
+    def staff_earnings_settings_save():
+        data = request.get_json(silent=True) or {}
+        try:
+            pct = round(float(str(data.get("iva_percent")).replace(",", ".")), 2)
+        except (TypeError, ValueError):
+            return _err("Porcentaje inválido")
+        mode = str(data.get("iva_mode") or "precio")
+        if not (0 <= pct <= 50) or mode not in IVA_MODES:
+            return _err("Ajuste inválido")
+        F("set_config_values")({"staff_iva_percent": str(pct), "staff_iva_mode": mode})
+        return jsonify({"ok": True, "settings": _earn_settings()})
+
+    @app.route("/staff/api/earnings/packages", methods=["GET"])
+    @staff_auth()
+    def staff_earnings_packages():
+        settings = _earn_settings()
+        remote = _remote_costs()
+        games = []
+        for pkg in (StorePackage.query.filter_by(active=True)
+                    .order_by(StorePackage.sort_order.asc(), StorePackage.id.asc()).all()):
+            items = (GamePackageItem.query.filter_by(store_package_id=pkg.id, active=True)
+                     .order_by(GamePackageItem.sort_order.asc(), GamePackageItem.id.asc()).all())
+            if not items:
+                continue
+            out = []
+            for it in items:
+                cost = _item_cost(it, remote)
+                out.append({"id": it.id, "title": it.title,
+                            **_profit_parts(round(float(it.price or 0), 2), cost, settings)})
+            games.append({"id": pkg.id, "name": pkg.name, "items": out})
+        manual = (StaffManualPackage.query.filter_by(active=True)
+                  .order_by(StaffManualPackage.name.asc()).all())
+        return jsonify({"ok": True, "settings": settings, "games": games,
+                        "manual_packages": [_manual_pkg_json(p) for p in manual]})
+
+    @app.route("/staff/api/earnings", methods=["GET"])
+    @staff_auth()
+    def staff_earnings():
+        """Ganancia por día de la semana (lunes a domingo, hora de Venezuela)."""
+        me = flask_g.staff
+        today = _ve_today()
+        this_monday = today - timedelta(days=today.weekday())
+        try:
+            asked = datetime.strptime(str(request.args.get("week") or ""), "%Y-%m-%d").date()
+            monday = min(asked - timedelta(days=asked.weekday()), this_monday)
+        except ValueError:
+            monday = this_monday
+        days = [monday + timedelta(days=i) for i in range(7)]
+        start_utc = datetime(monday.year, monday.month, monday.day) + timedelta(hours=4)
+        q = StaffRefTag.query.filter(StaffRefTag.created_at >= start_utc,
+                                     StaffRefTag.created_at < start_utc + timedelta(days=7),
+                                     StaffRefTag.status == "activa")
+        if not me.is_admin:
+            q = q.filter(StaffRefTag.profile_id == me.id)
+        tags = q.order_by(StaffRefTag.id.asc()).all()
+        remote = None
+        for tag in tags:
+            # ventas que nadie volvió a mirar: refrescar su estado
+            if tag.order_id and tag.result_state not in ("exitosa", "rechazada", "sin_orden"):
+                try:
+                    _sale_state(tag)
+                except Exception:
+                    db.session.rollback()
+            # ventas sin costo guardado (anteriores a este apartado o sin costo ese día)
+            if tag.order_id and tag.cost_usd is None:
+                try:
+                    order = Order.query.get(tag.order_id)
+                    entries = json.loads(order.items_json or "[]") if order is not None else []
+                    remote = _remote_costs() if remote is None else remote
+                    lines = [(GamePackageItem.query.get(int(e.get("item_id") or 0)), int(e.get("qty") or 1))
+                             for e in entries if isinstance(e, dict)]
+                    if lines and all(it is not None for it, _ in lines):
+                        total, known = 0.0, True
+                        for it, q in lines:
+                            cost = _item_cost(it, remote)
+                            known = known and cost is not None
+                            total += (cost or 0.0) * q
+                        if known:
+                            tag.cost_usd = round(total, 4)
+                            db.session.commit()
+                except Exception:
+                    db.session.rollback()
+        settings = _earn_settings()
+        profiles = [me] if not me.is_admin else StaffProfile.query.order_by(StaffProfile.id.asc()).all()
+        out = []
+        for p in profiles:
+            mine = [t for t in tags if t.profile_id == p.id and t.status == "activa"
+                    and t.result_state in ("exitosa", "manual_lista")]
+            if me.is_admin and not p.active and not mine:
+                continue
+            per_day = {d.isoformat(): {"usd": 0.0, "count": 0} for d in days}
+            sales = []
+            for t in mine:
+                day = (t.created_at - timedelta(hours=4)).date().isoformat()
+                parts = _tag_profit(t, settings)
+                if day in per_day:
+                    per_day[day]["usd"] += parts["profit_usd"] or 0.0
+                    per_day[day]["count"] += 1
+                sales.append({"id": t.id, "when": _ve_text(t.created_at), "day": day, "game": t.game_name,
+                              "item": t.item_title, "qty": t.qty, "manual": t.order_id is None, **parts,
+                              "profit_usd": parts["profit_usd"] or 0.0})
+            out.append({
+                "profile_id": p.id, "name": p.name, "count": len(mine),
+                "total_usd": round(sum(v["usd"] for v in per_day.values()), 2),
+                "days": [{"date": d.isoformat(), "weekday": _WEEKDAYS[d.weekday()],
+                          "usd": round(per_day[d.isoformat()]["usd"], 2),
+                          "count": per_day[d.isoformat()]["count"]} for d in days],
+                "sales": sales[::-1],
+            })
+        return jsonify({
+            "ok": True, "week_start": monday.isoformat(), "week_end": days[-1].isoformat(),
+            "prev_week": (monday - timedelta(days=7)).isoformat(),
+            "next_week": (monday + timedelta(days=7)).isoformat() if monday < this_monday else None,
+            "today": today.isoformat(), "is_admin": bool(me.is_admin), "settings": settings, "profiles": out,
+        })
 
     return {"StaffProfile": StaffProfile, "StaffSession": StaffSession, "StaffLookup": StaffLookup,
             "StaffRefTag": StaffRefTag, "find_usage": _find_usage, "bank_lookup": _bank_lookup,
