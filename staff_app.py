@@ -1,0 +1,851 @@
+"""API de la app de vendedores (Android).
+
+Los vendedores de WhatsApp registran aquí cada pago antes de recargar. Todo pasa
+por las mismas funciones que una orden de la web: la venta se guarda como una
+`Order` normal, así la web y los WhatsApp comparten un único registro de
+referencias y un mismo pago no se puede usar dos veces.
+
+Flujo:
+  1. POST /staff/api/reference/check  -> lee la referencia del comprobante, dice si
+     ya se usó (y dónde) y consulta el banco para mostrar el monto real.
+  2. POST /staff/api/sales            -> crea la etiqueta (referencia + ID + canal)
+     y la orden, y manda la recarga por Revendedores.
+  3. GET  /staff/api/sales/<id>       -> resultado de la recarga.
+
+Se registra desde app.py con `init_staff(app, db, globals())`; las funciones de
+la tienda se toman de ese diccionario en el momento de usarlas.
+"""
+import hashlib
+import json
+import os
+import re
+import secrets
+import threading
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from functools import wraps
+
+from flask import g as flask_g
+from flask import jsonify, request
+from sqlalchemy import text
+from werkzeug.security import check_password_hash, generate_password_hash
+
+SESSION_DAYS = 30
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCK_MINUTES = 10
+LOOKUP_MAX_AGE_MINUTES = 30
+TAG_CONFLICT_DAYS = 15
+MIN_REFERENCE_DIGITS = 6
+MIN_PASSWORD_LENGTH = 8
+PAGE_SIZE = 30
+_VE = timezone(timedelta(hours=-4))
+# Clave base del candado por referencia (pg_advisory_xact_lock); no choca con los
+# candados 9110xx de los hilos ni con el de despacho por orden (5.000.000.000 + id).
+_REF_LOCK_BASE = 7_300_000_000
+
+
+def _digits(value) -> str:
+    return re.sub(r"\D", "", str(value or ""))
+
+
+def _ref6(value) -> str:
+    return _digits(value)[-6:]
+
+
+def _ve_text(dt) -> str:
+    if not dt:
+        return ""
+    try:
+        return dt.replace(tzinfo=timezone.utc).astimezone(_VE).strftime("%d/%m %H:%M")
+    except Exception:
+        return ""
+
+
+def init_staff(app, db, store):
+    """`store` es el globals() de app.py."""
+
+    def F(name):
+        return store[name]
+
+    Order = store["Order"]
+    BankPayment = store["BankPayment"]
+    StorePackage = store["StorePackage"]
+    GamePackageItem = store["GamePackageItem"]
+    RevendedoresItemMapping = store["RevendedoresItemMapping"]
+
+    class StaffProfile(db.Model):
+        __tablename__ = "staff_profiles"
+        id = db.Column(db.Integer, primary_key=True)
+        name = db.Column(db.String(60), unique=True, nullable=False)
+        password_hash = db.Column(db.String(300), nullable=False)
+        is_admin = db.Column(db.Boolean, default=False)
+        active = db.Column(db.Boolean, default=True)
+        failed_logins = db.Column(db.Integer, default=0)
+        locked_until = db.Column(db.DateTime, nullable=True)
+        created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    class StaffSession(db.Model):
+        __tablename__ = "staff_sessions"
+        id = db.Column(db.Integer, primary_key=True)
+        token_hash = db.Column(db.String(64), unique=True, nullable=False)
+        profile_id = db.Column(db.Integer, nullable=False, index=True)
+        created_at = db.Column(db.DateTime, default=datetime.utcnow)
+        expires_at = db.Column(db.DateTime, nullable=False)
+
+    class StaffLookup(db.Model):
+        """Consulta de una referencia: lo que respondió el banco, guardado en el
+        servidor para que la venta no dependa de lo que diga el teléfono."""
+        __tablename__ = "staff_lookups"
+        id = db.Column(db.Integer, primary_key=True)
+        token = db.Column(db.String(64), unique=True, nullable=False)
+        profile_id = db.Column(db.Integer, nullable=False)
+        created_at = db.Column(db.DateTime, default=datetime.utcnow)
+        reference = db.Column(db.String(40), default="")
+        reference_source = db.Column(db.String(10), default="")  # capture | manual
+        capture_path = db.Column(db.String(500), default="")
+        pay_date = db.Column(db.String(10), default="")
+        payer_phone = db.Column(db.String(20), default="")
+        payer_bank = db.Column(db.String(4), default="")
+        provider = db.Column(db.String(20), default="")
+        bank_status = db.Column(db.String(20), default="")  # encontrado | no_encontrado | desconocido | error
+        bank_amount = db.Column(db.Float, nullable=True)
+        bank_message = db.Column(db.String(300), default="")
+        verification_id = db.Column(db.String(120), default="")
+        used_order_id = db.Column(db.Integer, nullable=True)
+
+    class StaffRefTag(db.Model):
+        """Etiqueta: qué referencia se usó, para qué ID, por qué canal. No se borra
+        cuando la limpieza elimina la orden vieja."""
+        __tablename__ = "staff_ref_tags"
+        id = db.Column(db.Integer, primary_key=True)
+        created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+        request_id = db.Column(db.String(80), unique=True, nullable=True)
+        reference = db.Column(db.String(40), default="")
+        ref6 = db.Column(db.String(6), default="", index=True)
+        status = db.Column(db.String(12), default="activa")  # activa | liberada
+        profile_id = db.Column(db.Integer, nullable=False)
+        channel = db.Column(db.String(60), default="")  # nombre del perfil
+        order_id = db.Column(db.Integer, nullable=True, index=True)
+        store_package_id = db.Column(db.Integer, nullable=True)
+        game_name = db.Column(db.String(200), default="")
+        item_title = db.Column(db.String(200), default="")
+        qty = db.Column(db.Integer, default=1)
+        customer_id = db.Column(db.String(120), default="", index=True)
+        customer_zone = db.Column(db.String(120), default="")
+        player_nick = db.Column(db.String(200), default="")
+        price_usd = db.Column(db.Float, default=0.0)
+        expected_bs = db.Column(db.Float, default=0.0)
+        paid_bs = db.Column(db.Float, nullable=True)
+        amount_short = db.Column(db.Boolean, default=False)
+        result_state = db.Column(db.String(24), default="verificando_pago")
+        result_message = db.Column(db.String(400), default="")
+        released_by = db.Column(db.String(60), default="")
+        released_at = db.Column(db.DateTime, nullable=True)
+
+    with app.app_context():
+        for model in (StaffProfile, StaffSession, StaffLookup, StaffRefTag):
+            try:
+                model.__table__.create(db.engine, checkfirst=True)
+            except Exception:
+                pass  # otro worker la creó a la vez
+        try:
+            boot_pw = (os.environ.get("STAFF_ADMIN_PASSWORD") or "").strip()
+            if len(boot_pw) >= MIN_PASSWORD_LENGTH and StaffProfile.query.count() == 0:
+                db.session.add(StaffProfile(
+                    name=(os.environ.get("STAFF_ADMIN_NAME") or "Inefable").strip()[:60],
+                    password_hash=generate_password_hash(boot_pw), is_admin=True, active=True,
+                ))
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+    # ------------------------------------------------------------------ sesión
+    def _err(message, status=400, **extra):
+        return jsonify({"ok": False, "error": message, **extra}), status
+
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def staff_auth(admin=False):
+        def deco(fn):
+            @wraps(fn)
+            def wrapper(*args, **kwargs):
+                header = request.headers.get("Authorization") or ""
+                token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+                if not token:
+                    return _err("Inicia sesión", 401)
+                sess = StaffSession.query.filter_by(token_hash=_token_hash(token)).first()
+                if not sess or sess.expires_at < datetime.utcnow():
+                    return _err("Sesión vencida, entra de nuevo", 401)
+                profile = StaffProfile.query.get(sess.profile_id)
+                if not profile or not profile.active:
+                    return _err("Perfil desactivado", 401)
+                if admin and not profile.is_admin:
+                    return _err("Solo el administrador puede hacer esto", 403)
+                flask_g.staff = profile
+                return fn(*args, **kwargs)
+            return wrapper
+        return deco
+
+    def _profile_json(p):
+        return {"id": p.id, "name": p.name, "is_admin": bool(p.is_admin), "active": bool(p.active)}
+
+    @app.route("/staff/api/profiles", methods=["GET"])
+    def staff_profiles_public():
+        rows = StaffProfile.query.filter_by(active=True).order_by(StaffProfile.is_admin.desc(), StaffProfile.name).all()
+        return jsonify({"ok": True, "profiles": [{"id": p.id, "name": p.name, "is_admin": bool(p.is_admin)} for p in rows]})
+
+    @app.route("/staff/api/login", methods=["POST"])
+    def staff_login():
+        data = request.get_json(silent=True) or {}
+        try:
+            profile = StaffProfile.query.get(int(data.get("profile_id") or 0))
+        except (TypeError, ValueError):
+            profile = None
+        if not profile or not profile.active:
+            return _err("Perfil no disponible", 401)
+        now = datetime.utcnow()
+        if profile.locked_until and profile.locked_until > now:
+            mins = int((profile.locked_until - now).total_seconds() // 60) + 1
+            return _err(f"Demasiados intentos. Espera {mins} min.", 429)
+        if not check_password_hash(profile.password_hash, str(data.get("password") or "")):
+            profile.failed_logins = int(profile.failed_logins or 0) + 1
+            if profile.failed_logins >= LOGIN_MAX_FAILS:
+                profile.locked_until = now + timedelta(minutes=LOGIN_LOCK_MINUTES)
+                profile.failed_logins = 0
+            db.session.commit()
+            return _err("Clave incorrecta", 401)
+        profile.failed_logins = 0
+        profile.locked_until = None
+        token = secrets.token_urlsafe(32)
+        db.session.add(StaffSession(token_hash=_token_hash(token), profile_id=profile.id,
+                                    expires_at=now + timedelta(days=SESSION_DAYS)))
+        StaffSession.query.filter(StaffSession.expires_at < now).delete(synchronize_session=False)
+        db.session.commit()
+        return jsonify({"ok": True, "token": token, "profile": _profile_json(profile)})
+
+    @app.route("/staff/api/logout", methods=["POST"])
+    @staff_auth()
+    def staff_logout():
+        header = request.headers.get("Authorization") or ""
+        StaffSession.query.filter_by(token_hash=_token_hash(header[7:].strip())).delete(synchronize_session=False)
+        db.session.commit()
+        return jsonify({"ok": True})
+
+    @app.route("/staff/api/me", methods=["GET"])
+    @staff_auth()
+    def staff_me():
+        return jsonify({"ok": True, "profile": _profile_json(flask_g.staff)})
+
+    # ------------------------------------------------------- perfiles (admin)
+    @app.route("/staff/api/admin/profiles", methods=["GET"])
+    @staff_auth(admin=True)
+    def staff_admin_profiles():
+        rows = StaffProfile.query.order_by(StaffProfile.id).all()
+        return jsonify({"ok": True, "profiles": [_profile_json(p) for p in rows]})
+
+    @app.route("/staff/api/admin/profiles", methods=["POST"])
+    @staff_auth(admin=True)
+    def staff_admin_profile_create():
+        data = request.get_json(silent=True) or {}
+        name = str(data.get("name") or "").strip()[:60]
+        password = str(data.get("password") or "")
+        if not name:
+            return _err("Escribe el nombre del perfil")
+        if len(password) < MIN_PASSWORD_LENGTH:
+            return _err(f"La clave debe tener al menos {MIN_PASSWORD_LENGTH} caracteres")
+        if StaffProfile.query.filter(db.func.lower(StaffProfile.name) == name.lower()).first():
+            return _err("Ya existe un perfil con ese nombre")
+        p = StaffProfile(name=name, password_hash=generate_password_hash(password),
+                         is_admin=bool(data.get("is_admin")), active=True)
+        db.session.add(p)
+        db.session.commit()
+        return jsonify({"ok": True, "profile": _profile_json(p)})
+
+    @app.route("/staff/api/admin/profiles/<int:pid>", methods=["POST"])
+    @staff_auth(admin=True)
+    def staff_admin_profile_update(pid: int):
+        p = StaffProfile.query.get(pid)
+        if not p:
+            return _err("No existe", 404)
+        data = request.get_json(silent=True) or {}
+        if "password" in data and str(data.get("password") or ""):
+            if len(str(data["password"])) < MIN_PASSWORD_LENGTH:
+                return _err(f"La clave debe tener al menos {MIN_PASSWORD_LENGTH} caracteres")
+            p.password_hash = generate_password_hash(str(data["password"]))
+            p.failed_logins = 0
+            p.locked_until = None
+            # Cambiar la clave cierra las sesiones abiertas de ese perfil.
+            StaffSession.query.filter_by(profile_id=p.id).delete(synchronize_session=False)
+        if "active" in data:
+            if not data["active"] and p.id == flask_g.staff.id:
+                return _err("No puedes desactivar tu propio perfil")
+            p.active = bool(data["active"])
+            if not p.active:
+                StaffSession.query.filter_by(profile_id=p.id).delete(synchronize_session=False)
+        db.session.commit()
+        return jsonify({"ok": True, "profile": _profile_json(p)})
+
+    # ---------------------------------------------------------------- catálogo
+    def _fee_bs(amount_bs) -> int:
+        try:
+            return int(F("_pm_fee_for")(amount_bs)) if F("_pm_fee_percent")() > 0 else 0
+        except Exception:
+            return 0
+
+    @app.route("/staff/api/catalog", methods=["GET"])
+    @staff_auth()
+    def staff_catalog():
+        auto_ids = {
+            m.store_item_id for m in RevendedoresItemMapping.query.filter(RevendedoresItemMapping.active == True).all()  # noqa: E712
+            if m.auto_enabled or m.direct_to_script
+        }
+        games = []
+        packages = (StorePackage.query.filter_by(active=True)
+                    .order_by(StorePackage.sort_order.asc(), StorePackage.id.asc()).all())
+        for pkg in packages:
+            items = (GamePackageItem.query.filter_by(store_package_id=pkg.id, active=True)
+                     .order_by(GamePackageItem.sort_order.asc(), GamePackageItem.id.asc()).all())
+            if not items:
+                continue
+            out_items = []
+            for it in items:
+                base_bs = F("amount_from_usd")(float(it.price or 0), "BSD")
+                out_items.append({
+                    "id": it.id, "title": it.title, "subtitle": it.subtitle or "",
+                    "price_usd": round(float(it.price or 0), 2),
+                    "price_bs": base_bs, "price_bs_with_fee": base_bs + _fee_bs(base_bs),
+                    "auto": it.id in auto_ids, "group_b": bool(it.is_subcat_b),
+                })
+            needs_id = not (pkg.direct_to_pin or (pkg.category or "") == "gift")
+            games.append({
+                "id": pkg.id, "name": pkg.name, "image": pkg.image_path or "", "category": pkg.category or "",
+                "needs_id": needs_id,
+                "requires_zone": bool(F("_package_effective_requires_zone")(pkg.id)),
+                "has_verification": bool(F("_package_has_verification")(pkg.id)),
+                "label_a": pkg.subcat_label_a or "", "label_b": pkg.subcat_label_b or "",
+                "items": out_items,
+            })
+        return jsonify({"ok": True, "rate": F("_current_rate_bs_per_usd")(), "games": games})
+
+    @app.route("/staff/api/verify-player", methods=["GET"])
+    @staff_auth()
+    def staff_verify_player():
+        payload, status = F("_resolve_player_nick")(
+            request.args.get("gid") or "", request.args.get("uid") or "", request.args.get("zid") or "")
+        return jsonify(payload), status
+
+    # ------------------------------------------------- ¿dónde se usó la referencia?
+    def _usage_from_tag(tag) -> dict:
+        who = f"WhatsApp de {tag.channel}"
+        return {
+            "where": "whatsapp", "channel": tag.channel, "order_id": tag.order_id, "tag_id": tag.id,
+            "customer_id": tag.customer_id, "game": tag.game_name, "item": tag.item_title,
+            "when": _ve_text(tag.created_at),
+            "message": f"Recarga fallida: esta referencia ya se usó por {who}"
+                       + (f" para el ID {tag.customer_id}" if tag.customer_id else "")
+                       + (f" ({_ve_text(tag.created_at)})" if tag.created_at else ""),
+        }
+
+    def _usage_from_order(order) -> dict:
+        tag = StaffRefTag.query.filter_by(order_id=order.id).first()
+        if tag is not None:
+            return _usage_from_tag(tag)
+        pkg = StorePackage.query.get(order.store_package_id) if order.store_package_id else None
+        return {
+            "where": "web", "channel": "Web", "order_id": order.id, "tag_id": None,
+            "customer_id": order.customer_id or "", "game": pkg.name if pkg else "", "item": "",
+            "when": _ve_text(order.created_at),
+            "message": f"Recarga fallida: esta referencia ya se usó en la web (orden #{order.id}"
+                       + (f", ID {order.customer_id}" if order.customer_id else "") + ")",
+        }
+
+    def _find_usage(reference: str, *, exclude_order_id=None):
+        """Devuelve dónde se usó ya esta referencia (web o un WhatsApp) o None."""
+        ref = _digits(reference)
+        if len(ref) < MIN_REFERENCE_DIGITS:
+            return None
+        since = datetime.utcnow() - timedelta(days=TAG_CONFLICT_DAYS)
+        q = StaffRefTag.query.filter(StaffRefTag.ref6 == ref[-6:], StaffRefTag.status == "activa",
+                                     StaffRefTag.created_at >= since)
+        if exclude_order_id:
+            q = q.filter(db.or_(StaffRefTag.order_id.is_(None), StaffRefTag.order_id != exclude_order_id))
+        for tag in q.order_by(StaffRefTag.id.asc()).all():
+            # Si su orden fue rechazada mientras tanto, la etiqueta se libera aquí.
+            if tag.order_id and _sale_state(tag).get("tag_status") != "activa":
+                continue
+            return _usage_from_tag(tag)
+        statuses = F("_ACTIVE_REFERENCE_ORDER_STATUSES")
+        order = (F("_find_existing_order_by_reference")(ref, exclude_order_id=exclude_order_id, statuses=statuses)
+                 or F("_find_existing_order_by_capture_reference")(ref, exclude_order_id=exclude_order_id, statuses=statuses))
+        if order is not None:
+            return _usage_from_order(order)
+        # Pago del banco ya aplicado a una orden (aunque la orden tenga otra referencia escrita)
+        day_since = (datetime.utcnow() - timedelta(days=TAG_CONFLICT_DAYS)).strftime("%Y-%m-%d")
+        bq = BankPayment.query.filter(BankPayment.order_id.isnot(None), BankPayment.pay_date >= day_since)
+        if exclude_order_id:
+            bq = bq.filter(BankPayment.order_id != exclude_order_id)
+        for row in bq.all():
+            if F("_bdv_refs_match")(ref, row.reference_digits):
+                order = Order.query.get(row.order_id)
+                if order is not None:
+                    return _usage_from_order(order)
+                return {"where": "web", "channel": "Web", "order_id": row.order_id, "tag_id": None,
+                        "customer_id": "", "game": "", "item": "", "when": _ve_text(row.matched_at),
+                        "message": f"Recarga fallida: esta referencia ya se usó en la web (orden #{row.order_id})"}
+        return None
+
+    # ------------------------------------------------------- consulta al banco
+    def _ve_today():
+        return datetime.now(_VE).date()
+
+    def _bank_lookup(reference: str, pay_date: str, payer_phone: str, payer_bank: str) -> dict:
+        """Busca el pago en el banco SIN consumirlo. Devuelve status + monto."""
+        provider = F("_payment_verification_provider")()
+        base = {"provider": provider, "status": "desconocido", "amount": None, "date": "",
+                "verification_id": "", "message": ""}
+        if provider == "pabilo":
+            dates = [pay_date] if pay_date else [_ve_today().isoformat(), (_ve_today() - timedelta(days=1)).isoformat()]
+            last = {}
+            for day in dates:
+                # Orden temporal (no se guarda): solo para armar la consulta a Pabilo.
+                probe = Order(
+                    store_package_id=0, status="pending", currency="BSD", amount=0.01,
+                    method=str(F("_pabilo_config")().get("method") or "pm"),
+                    reference=reference, capture_reference="", payment_capture="", items_json="",
+                    automation_json="", phone="", email="", payer_dni_type="", payer_dni_number="",
+                    payer_bank_origin=payer_bank, payer_phone=payer_phone, payer_payment_date=day,
+                    payer_movement_type="",
+                )
+                probe.created_at = datetime.utcnow()
+                try:
+                    last = F("_pabilo_verify_payment_once")(probe, max_attempts=1, retry_delay_seconds=0) or {}
+                finally:
+                    try:
+                        db.session.expunge(probe)
+                    except Exception:
+                        pass
+                validation = last.get("validation") or {}
+                if last.get("verified"):
+                    resp = last.get("response") if isinstance(last.get("response"), dict) else {}
+                    data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+                    ubp = data.get("user_bank_payment") if isinstance(data.get("user_bank_payment"), dict) else {}
+                    amount = F("_ubii_parse_amount")(ubp.get("amount")) if ubp.get("amount") is not None else None
+                    if amount is None:
+                        candidates = [c for c in (validation.get("amount_candidates") or []) if c is not None]
+                        amount = min(candidates) if candidates else None
+                    if amount is None or amount <= 0:
+                        return {**base, "status": "error", "message": "Pabilo confirmó el pago pero no devolvió el monto"}
+                    return {**base, "status": "encontrado", "amount": float(amount), "date": day,
+                            "verification_id": str(last.get("verification_id") or ""),
+                            "message": "Pago encontrado en el banco"}
+                if validation.get("payment_date_verdict") in ("old", "unknown"):
+                    return {**base, "status": "no_encontrado",
+                            "message": "El pago existe pero es anterior a la fecha mínima permitida"}
+                if not last.get("ok"):
+                    return {**base, "status": "error", "message": str(last.get("message") or "No se pudo consultar el banco")}
+            return {**base, "status": "no_encontrado",
+                    "message": str(last.get("message") or "El pago no aparece en el banco")}
+        if provider == "bdv":
+            cfg = F("_bdv_config")()
+            today = _ve_today()
+            try:
+                day = datetime.strptime(pay_date, "%Y-%m-%d").date() if pay_date else today
+            except ValueError:
+                day = today
+            can_sync = bool(cfg.get("account") and cfg.get("movements_api_key"))
+            if can_sync:
+                try:
+                    F("_bdv_sync_movements")(min(day - timedelta(days=1), today), today)
+                except Exception:
+                    db.session.rollback()
+            since = (min(day, today) - timedelta(days=4)).isoformat()
+            free = [r for r in BankPayment.query.filter(BankPayment.pay_date >= since, BankPayment.amount > 0,
+                                                         BankPayment.order_id.is_(None)).all()
+                    if F("_bdv_refs_match")(reference, r.reference_digits)]
+            if len(free) == 1:
+                return {**base, "status": "encontrado", "amount": float(free[0].amount), "date": free[0].pay_date,
+                        "message": "Pago encontrado en el banco"}
+            if len(free) > 1:
+                return {**base, "status": "error",
+                        "message": "Hay varios pagos con esos dígitos: escribe la referencia completa"}
+            if can_sync or cfg.get("webhook_key"):
+                return {**base, "status": "no_encontrado", "message": "El pago todavía no aparece en el banco"}
+            return {**base, "message": "El banco se consultará al enviar la recarga"}
+        return {**base, "message": "No hay verificación de pagos activa: el pago se revisa a mano"}
+
+    def _cleanup_old_lookups():
+        try:
+            limit = datetime.utcnow() - timedelta(hours=3)
+            for row in StaffLookup.query.filter(StaffLookup.created_at < limit).limit(50).all():
+                if row.capture_path and not row.used_order_id:
+                    F("_delete_capture")(row.capture_path)
+                db.session.delete(row)
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+    @app.route("/staff/api/reference/check", methods=["POST"])
+    @staff_auth()
+    def staff_reference_check():
+        form = request.form if request.form else (request.get_json(silent=True) or {})
+        typed = _digits(form.get("reference"))
+        pay_date = str(form.get("pay_date") or "").strip()
+        if pay_date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", pay_date):
+            return _err("Fecha inválida")
+        payer_phone = F("_bdv_normalize_phone")(form.get("payer_phone")) or ""
+        payer_bank = _digits(form.get("payer_bank"))[:4]
+        _cleanup_old_lookups()
+
+        capture_path = ""
+        capture = request.files.get("capture")
+        if capture and capture.filename:
+            if not F("_allowed_file")(capture.filename):
+                return _err("Formato de imagen no permitido")
+            capture_path = F("_save_capture")(capture)
+            if not capture_path:
+                return _err("No se pudo guardar el comprobante")
+        reference, source = typed, "manual"
+        if not reference:
+            if not capture_path:
+                return _err("Sube el comprobante o escribe la referencia")
+            extracted, status = F("_extract_capture_reference")(capture_path)
+            reference, source = _digits(extracted), "capture"
+            if not reference:
+                F("_delete_capture")(capture_path)
+                detail = F("_capture_reference_status_error_message")(status) or "No se pudo leer la referencia del comprobante"
+                return _err(detail + ". Escríbela a mano.", 422, need_manual_reference=True)
+        if len(reference) < MIN_REFERENCE_DIGITS:
+            if capture_path:
+                F("_delete_capture")(capture_path)
+            return _err(f"La referencia debe tener al menos {MIN_REFERENCE_DIGITS} dígitos")
+        if len(reference) > 21:
+            reference = reference[-21:]
+
+        usage = _find_usage(reference)
+        if usage is not None:
+            if capture_path:
+                F("_delete_capture")(capture_path)
+            return jsonify({"ok": True, "used": True, "reference": reference, "reference_source": source,
+                            "usage": usage})
+
+        try:
+            bank = _bank_lookup(reference, pay_date, payer_phone, payer_bank)
+        except Exception as exc:
+            db.session.rollback()
+            bank = {"provider": "", "status": "error", "amount": None, "date": "", "verification_id": "",
+                    "message": f"No se pudo consultar el banco ({type(exc).__name__})"}
+        row = StaffLookup(
+            token=secrets.token_urlsafe(24), profile_id=flask_g.staff.id, reference=reference,
+            reference_source=source, capture_path=capture_path, pay_date=str(bank.get("date") or pay_date or ""),
+            payer_phone=payer_phone, payer_bank=payer_bank, provider=str(bank.get("provider") or ""),
+            bank_status=str(bank.get("status") or ""), bank_amount=bank.get("amount"),
+            bank_message=str(bank.get("message") or "")[:300], verification_id=str(bank.get("verification_id") or "")[:120],
+        )
+        db.session.add(row)
+        db.session.commit()
+        return jsonify({
+            "ok": True, "used": False, "lookup_token": row.token, "reference": reference,
+            "reference_source": source,
+            "bank": {"status": row.bank_status, "amount": row.bank_amount, "date": row.pay_date,
+                     "message": row.bank_message},
+            # Sin pago confirmado no se puede enviar la recarga, salvo que el banco
+            # solo se pueda consultar al crear la orden ("desconocido").
+            "can_sell": row.bank_status in ("encontrado", "desconocido"),
+        })
+
+    # ------------------------------------------------------------------ venta
+    def _sale_state(tag, order=None) -> dict:
+        """Estado de la recarga de una etiqueta, leído de su orden."""
+        if order is None and tag.order_id:
+            order = Order.query.get(tag.order_id)
+        pins, units_out = [], []
+        if order is None:
+            state, message = tag.result_state or "sin_orden", tag.result_message or ""
+        else:
+            status = (order.status or "").lower()
+            pay = F("_pabilo_get_payment_state")(order) or {}
+            auto = F("_load_order_automation_state")(order) or {}
+            units = [u for u in (auto.get("units") or []) if isinstance(u, dict)]
+            for u in units:
+                codes = [str(p).strip() for p in (u.get("pins") or []) if str(p).strip()]
+                if not codes and str(u.get("pin_code") or "").strip():
+                    codes = [str(u.get("pin_code")).strip()]
+                if (u.get("status") or "") == "completed":
+                    pins.extend(codes)
+                units_out.append({"title": str(u.get("title") or ""), "status": str(u.get("status") or ""),
+                                  "error": str(u.get("error") or ""), "player_name": str(u.get("player_name") or "")})
+            statuses = [u["status"] for u in units_out]
+            has_auto = bool(F("_order_has_auto_recharges")(order))
+            if status == "rejected":
+                state = "rechazada"
+                message = str(pay.get("auto_reject_reason") or "") or "Orden rechazada: el pago no se pudo confirmar"
+            elif status == "delivered" or (units_out and all(s == "completed" for s in statuses)):
+                state, message = "exitosa", "Recarga exitosa"
+            elif status == "approved":
+                if not has_auto and not units_out:
+                    state, message = "manual", "Pago verificado. Este paquete se entrega a mano desde el panel."
+                elif any(s == "failed" for s in statuses) and not any(s in ("processing", "pending") for s in statuses):
+                    err = next((u["error"] for u in units_out if u["status"] == "failed" and u["error"]), "")
+                    state, message = "fallida", "Recarga fallida" + (f": {err}" if err else "")
+                else:
+                    state, message = "recargando", "Pago verificado. Enviando la recarga…"
+            elif order.payment_verified_at:
+                if has_auto:
+                    state, message = "recargando", "Pago verificado. Enviando la recarga…"
+                else:
+                    state, message = "manual", "Pago verificado. Falta aprobar y entregar a mano desde el panel."
+            elif int(pay.get("attempts") or 0) > 0:
+                state = "pago_no_verificado"
+                message = str(pay.get("message") or "El pago todavía no aparece en el banco")
+            else:
+                state, message = "verificando_pago", "Verificando el pago en el banco…"
+            if state != tag.result_state or message[:400] != (tag.result_message or ""):
+                tag.result_state, tag.result_message = state, message[:400]
+            if state == "rechazada" and tag.status == "activa":
+                # Orden rechazada = el pago no se usó: la referencia queda libre.
+                tag.status, tag.released_by, tag.released_at = "liberada", "sistema", datetime.utcnow()
+            if db.session.is_modified(tag):
+                try:
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
+        return {
+            "id": tag.id, "order_id": tag.order_id, "state": state, "message": message,
+            "done": state in ("exitosa", "rechazada", "manual", "sin_orden"),
+            "tag_status": tag.status, "reference": tag.reference, "channel": tag.channel,
+            "game": tag.game_name, "item": tag.item_title, "qty": tag.qty,
+            "customer_id": tag.customer_id, "customer_zone": tag.customer_zone, "player_nick": tag.player_nick,
+            "price_usd": tag.price_usd, "expected_bs": tag.expected_bs, "paid_bs": tag.paid_bs,
+            "amount_short": bool(tag.amount_short), "when": _ve_text(tag.created_at),
+            "units": units_out, "pins": pins,
+        }
+
+    def _start_sale_thread(order_id: int, lookup_verified: bool, verification_id: str, bank_amount):
+        def _runner():
+            try:
+                with app.app_context():
+                    order = Order.query.get(order_id)
+                    if not order or (order.status or "").lower() != "pending":
+                        return
+                    if lookup_verified:
+                        # El banco ya confirmó este pago en la consulta (guardada en el
+                        # servidor): no se vuelve a consultar, se aprueba y se despacha.
+                        now = datetime.utcnow()
+                        order.payment_verified_at = now
+                        order.payment_last_verification_at = now
+                        order.payment_verification_attempts = 1
+                        order.payment_verification_id = str(verification_id or f"staff:{order.reference}")
+                        state = F("_pabilo_get_payment_state")(order) or {}
+                        state.update({
+                            "provider": F("_payment_verification_provider")() or "pabilo", "verified": True,
+                            "verification_id": order.payment_verification_id, "source": "staff_app",
+                            "message": "Pago verificado desde la app de vendedores", "attempts": 1,
+                            "last_checked_at": now.isoformat(), "matched_reference": order.reference,
+                            "expected_amount": f"{float(order.amount or 0):.2f}",
+                            "reported_amount": f"{float(bank_amount or 0):.2f}",
+                        })
+                        F("_pabilo_set_payment_state")(order, state)
+                        db.session.commit()
+                        if F("_order_has_auto_recharges")(order):
+                            F("_auto_approve_order")(order, source_label="StaffApp")
+                        return
+                    if F("_pabilo_request_info")(order).get("requestable"):
+                        F("_pabilo_verify_and_update_order")(
+                            order,
+                            auto_approve_on_verified=bool(F("_pabilo_eligibility_info")(order).get("eligible")),
+                            source="staff_app",
+                        )
+            except Exception as exc:
+                print(f"[StaffApp] Error procesando la orden #{order_id}: {exc}")
+                try:
+                    db.session.rollback()
+                except Exception:
+                    pass
+        threading.Thread(target=_runner, daemon=True, name=f"staff-sale-{order_id}").start()
+
+    @app.route("/staff/api/sales", methods=["POST"])
+    @staff_auth()
+    def staff_sale_create():
+        data = request.get_json(silent=True) or {}
+        profile = flask_g.staff
+        request_id = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("request_id") or ""))[:60]
+        if len(request_id) < 8:
+            return _err("Falta el identificador de la venta")
+        existing = StaffRefTag.query.filter_by(request_id=request_id).first()
+        if existing is not None:
+            return jsonify({"ok": True, "sale": _sale_state(existing), "repeated": True})
+
+        lookup = StaffLookup.query.filter_by(token=str(data.get("lookup_token") or "")).first()
+        if not lookup or lookup.profile_id != profile.id or lookup.used_order_id:
+            return _err("Consulta la referencia de nuevo", 409, code="lookup_invalido")
+        if lookup.created_at < datetime.utcnow() - timedelta(minutes=LOOKUP_MAX_AGE_MINUTES):
+            return _err("La consulta venció. Consulta la referencia de nuevo.", 409, code="lookup_invalido")
+        if lookup.bank_status not in ("encontrado", "desconocido"):
+            return _err("El banco no confirmó ese pago: no se puede enviar la recarga", 409, code="sin_pago")
+
+        try:
+            gid, item_id = int(data.get("store_package_id") or 0), int(data.get("item_id") or 0)
+            qty = max(int(data.get("qty") or 1), 1)
+        except (TypeError, ValueError):
+            return _err("Paquete inválido")
+        if qty > 20:
+            return _err("Cantidad demasiado alta")
+        pkg = StorePackage.query.get(gid)
+        item = GamePackageItem.query.get(item_id)
+        if not pkg or not pkg.active or not item or not item.active or item.store_package_id != pkg.id:
+            return _err("Ese paquete ya no está disponible")
+
+        customer_id = str(data.get("customer_id") or "").strip()
+        customer_zone = str(data.get("customer_zone") or "").strip()
+        needs_id = not (pkg.direct_to_pin or (pkg.category or "") == "gift")
+        if needs_id and not customer_id:
+            return _err("Escribe el ID del jugador")
+        if customer_id and not customer_id.isdigit():
+            return _err("El ID del jugador debe ser numérico")
+        if customer_zone and not customer_zone.isdigit():
+            return _err("La zona debe ser numérica")
+        if needs_id and F("_package_effective_requires_zone")(pkg.id) and not customer_zone:
+            return _err("Este juego necesita la zona (Zone ID)")
+        nick = ""
+        if needs_id:
+            estado, nick = F("_server_verify_player")(pkg.id, customer_id, customer_zone)
+            if estado == "not_found":
+                return _err("ID no encontrado en el juego", 400, code="id_invalido")
+            if estado == "error":
+                return _err("No se pudo verificar el ID ahora. Intenta de nuevo.", 503, code="verificador_caido")
+            nick = str(nick or "") if estado == "ok" else ""
+
+        # Precio SIEMPRE desde la base de datos.
+        price_usd = round(float(item.price or 0) * qty, 2)
+        expected_bs = F("amount_from_usd")(float(item.price or 0) * qty, "BSD")
+        if price_usd <= 0 or expected_bs <= 0:
+            return _err("No se pudo calcular el precio (revisa la tasa)")
+        bank_amount = float(lookup.bank_amount) if lookup.bank_amount is not None else None
+        amount_short = bank_amount is not None and bank_amount + 0.5 < float(expected_bs)
+        if amount_short and not data.get("confirm_short"):
+            return _err(
+                f"El cliente pagó Bs {bank_amount:,.2f} y el paquete cuesta Bs {float(expected_bs):,.2f}",
+                409, code="monto_menor", paid_bs=bank_amount, expected_bs=float(expected_bs),
+            )
+
+        # Candado por referencia: dos vendedores con el mismo pago, solo uno pasa.
+        if db.engine.dialect.name == "postgresql":
+            db.session.execute(text("SELECT pg_advisory_xact_lock(:k)"),
+                               {"k": _REF_LOCK_BASE + int(_ref6(lookup.reference) or 0)})
+        usage = _find_usage(lookup.reference)
+        if usage is not None:
+            db.session.rollback()
+            return jsonify({"ok": False, "error": usage["message"], "code": "referencia_usada", "usage": usage}), 409
+
+        order = Order(
+            store_package_id=pkg.id, item_id=item.id, method="pm", currency="BSD",
+            amount=bank_amount if bank_amount is not None else float(expected_bs),
+            price=price_usd, reference=lookup.reference,
+            capture_reference=lookup.reference[-6:] if lookup.reference_source == "capture" else "",
+            payment_capture=lookup.capture_path or "",
+            name=f"WhatsApp {profile.name}"[:200], email="", phone=str(data.get("customer_phone") or "").strip()[:80],
+            customer_id=customer_id, customer_zone=customer_zone,
+            customer_name=(nick or customer_id or f"WhatsApp {profile.name}")[:200],
+            status="pending", special_code="", idempotency_key=f"staff-{request_id}",
+            payer_dni_type="", payer_dni_number="", payer_bank_origin=lookup.payer_bank or "",
+            payer_phone=lookup.payer_phone or "", payer_payment_date=lookup.pay_date or "",
+            payer_movement_type="", points_awarded=-1,
+            items_json=json.dumps([{
+                "item_id": item.id, "qty": qty, "title": item.title,
+                "price": round(float(item.price or 0), 2), "cost_unit_usd": float(item.profit_net_usd or 0.0),
+            }]),
+        )
+        F("_fill_order_fiscal_amounts")(order)
+        try:
+            db.session.add(order)
+            db.session.flush()
+            tag = StaffRefTag(
+                request_id=request_id, reference=lookup.reference, ref6=_ref6(lookup.reference),
+                profile_id=profile.id, channel=profile.name, order_id=order.id, store_package_id=pkg.id,
+                game_name=pkg.name or "", item_title=item.title or "", qty=qty, customer_id=customer_id,
+                customer_zone=customer_zone, player_nick=nick[:200], price_usd=price_usd,
+                expected_bs=float(expected_bs), paid_bs=bank_amount, amount_short=bool(amount_short),
+            )
+            db.session.add(tag)
+            lookup.used_order_id = order.id
+            db.session.commit()
+        except Exception as exc:
+            db.session.rollback()
+            repeated = StaffRefTag.query.filter_by(request_id=request_id).first()
+            if repeated is not None:
+                return jsonify({"ok": True, "sale": _sale_state(repeated), "repeated": True})
+            return _err(f"No se pudo registrar la venta ({type(exc).__name__})", 500)
+
+        _start_sale_thread(order.id, lookup.bank_status == "encontrado" and lookup.provider == "pabilo",
+                           lookup.verification_id, bank_amount)
+        return jsonify({"ok": True, "sale": _sale_state(tag, order)})
+
+    @app.route("/staff/api/sales/<int:tag_id>", methods=["GET"])
+    @staff_auth()
+    def staff_sale_get(tag_id: int):
+        tag = StaffRefTag.query.get(tag_id)
+        if not tag:
+            return _err("No existe", 404)
+        return jsonify({"ok": True, "sale": _sale_state(tag)})
+
+    @app.route("/staff/api/sales", methods=["GET"])
+    @staff_auth()
+    def staff_sales_list():
+        """Historial de etiquetas de todos los canales (buscar por referencia o ID)."""
+        q = StaffRefTag.query
+        term = _digits(request.args.get("q"))
+        if term:
+            like = f"%{term}%"
+            q = q.filter(db.or_(StaffRefTag.reference.like(like), StaffRefTag.customer_id.like(like)))
+        channel = str(request.args.get("channel") or "").strip()
+        if channel:
+            q = q.filter(StaffRefTag.channel == channel)
+        try:
+            page = max(int(request.args.get("page") or 1), 1)
+        except ValueError:
+            page = 1
+        rows = q.order_by(StaffRefTag.id.desc()).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1).all()
+        has_more = len(rows) > PAGE_SIZE
+        out = []
+        for tag in rows[:PAGE_SIZE]:
+            fresh = tag.result_state not in ("exitosa", "rechazada", "sin_orden") and tag.status == "activa"
+            if fresh and tag.created_at and tag.created_at > datetime.utcnow() - timedelta(days=3):
+                out.append(_sale_state(tag))
+            else:
+                out.append(_sale_state_snapshot(tag))
+        return jsonify({"ok": True, "sales": out, "page": page, "has_more": has_more})
+
+    def _sale_state_snapshot(tag) -> dict:
+        """Estado guardado en la etiqueta, sin tocar la orden (historial viejo)."""
+        return {
+            "id": tag.id, "order_id": tag.order_id, "state": tag.result_state or "", "message": tag.result_message or "",
+            "done": True, "tag_status": tag.status, "reference": tag.reference, "channel": tag.channel,
+            "game": tag.game_name, "item": tag.item_title, "qty": tag.qty, "customer_id": tag.customer_id,
+            "customer_zone": tag.customer_zone, "player_nick": tag.player_nick, "price_usd": tag.price_usd,
+            "expected_bs": tag.expected_bs, "paid_bs": tag.paid_bs, "amount_short": bool(tag.amount_short),
+            "when": _ve_text(tag.created_at), "units": [], "pins": [],
+        }
+
+    @app.route("/staff/api/admin/tags/<int:tag_id>/release", methods=["POST"])
+    @staff_auth(admin=True)
+    def staff_admin_tag_release(tag_id: int):
+        """Libera una referencia registrada por error para que se pueda volver a usar.
+        No se permite si su orden ya cobró el pago (aprobada o entregada)."""
+        tag = StaffRefTag.query.get(tag_id)
+        if not tag:
+            return _err("No existe", 404)
+        order = Order.query.get(tag.order_id) if tag.order_id else None
+        if order is not None and (order.status or "").lower() in ("approved", "delivered"):
+            return _err("Esa referencia ya se cobró en una orden aprobada: no se puede liberar")
+        if order is not None and (order.status or "").lower() == "pending":
+            F("_auto_reject_order")(order, reason="Liberada por el administrador desde la app",
+                                    source_label="StaffApp")
+            if (order.status or "").lower() != "rejected":
+                return _err("La orden cambió de estado; revisa de nuevo")
+        tag.status, tag.released_by, tag.released_at = "liberada", flask_g.staff.name, datetime.utcnow()
+        db.session.commit()
+        return jsonify({"ok": True, "sale": _sale_state(tag)})
+
+    return {"StaffProfile": StaffProfile, "StaffSession": StaffSession, "StaffLookup": StaffLookup,
+            "StaffRefTag": StaffRefTag, "find_usage": _find_usage, "bank_lookup": _bank_lookup}

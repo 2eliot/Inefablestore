@@ -18203,5 +18203,10 @@ _fiscal_sync_thread = threading.Thread(target=_fiscal_sync_loop, daemon=True)
 _fiscal_sync_thread.start()
 
 
+# App de vendedores (Android): registro único de referencias web + WhatsApp.
+from staff_app import init_staff  # noqa: E402
+_staff_app = init_staff(app, db, globals())
+
+
 if __name__ == "__main__":
     app.run(debug=True)
