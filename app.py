@@ -5918,7 +5918,13 @@ def _is_reference_already_used(reference: str, exclude_order_id: int | None = No
         exclude_order_id=exclude_order_id,
         statuses=("approved", "delivered")
     )
-    return existing is not None
+    if existing is not None:
+        return True
+    # Pagos registrados como recarga manual desde la app de vendedores (no tienen orden)
+    try:
+        return bool(_staff_app["manual_ref_used"](reference))
+    except Exception:
+        return False
 
 
 def _reference_conflict_error_message(existing_order) -> str:

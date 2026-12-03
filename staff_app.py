@@ -338,14 +338,29 @@ def init_staff(app, db, store):
     # ------------------------------------------------- ¿dónde se usó la referencia?
     def _usage_from_tag(tag) -> dict:
         who = f"WhatsApp de {tag.channel}"
+        manual = tag.order_id is None
+        how = f"en una recarga manual de {who}" if manual else f"por {who}"
         return {
             "where": "whatsapp", "channel": tag.channel, "order_id": tag.order_id, "tag_id": tag.id,
             "customer_id": tag.customer_id, "game": tag.game_name, "item": tag.item_title,
-            "when": _ve_text(tag.created_at),
-            "message": f"Recarga fallida: esta referencia ya se usó por {who}"
+            "when": _ve_text(tag.created_at), "manual": manual,
+            "message": f"Recarga fallida: esta referencia ya se usó {how}"
+                       + (f": {tag.item_title}" if manual and tag.item_title else "")
                        + (f" para el ID {tag.customer_id}" if tag.customer_id else "")
                        + (f" ({_ve_text(tag.created_at)})" if tag.created_at else ""),
         }
+
+    def _manual_ref_used(reference) -> bool:
+        """¿Esta referencia quedó registrada como recarga manual (sin orden)?
+        Lo consulta la tienda antes de aprobar una orden de la web."""
+        ref = _digits(reference)
+        if len(ref) < MIN_REFERENCE_DIGITS:
+            return False
+        since = datetime.utcnow() - timedelta(days=TAG_CONFLICT_DAYS)
+        return db.session.query(StaffRefTag.id).filter(
+            StaffRefTag.ref6 == ref[-6:], StaffRefTag.status == "activa",
+            StaffRefTag.order_id.is_(None), StaffRefTag.created_at >= since,
+        ).first() is not None
 
     def _usage_from_order(order) -> dict:
         tag = StaffRefTag.query.filter_by(order_id=order.id).first()
@@ -612,7 +627,7 @@ def init_staff(app, db, store):
                     db.session.rollback()
         return {
             "id": tag.id, "order_id": tag.order_id, "state": state, "message": message,
-            "done": state in ("exitosa", "rechazada", "manual", "sin_orden"),
+            "done": state in ("exitosa", "rechazada", "manual", "sin_orden", "manual_lista"),
             "tag_status": tag.status, "reference": tag.reference, "channel": tag.channel,
             "game": tag.game_name, "item": tag.item_title, "qty": tag.qty,
             "customer_id": tag.customer_id, "customer_zone": tag.customer_zone, "player_nick": tag.player_nick,
@@ -684,17 +699,32 @@ def init_staff(app, db, store):
         if lookup.bank_status not in ("encontrado", "desconocido"):
             return _err("El banco no confirmó ese pago: no se puede enviar la recarga", 409, code="sin_pago")
 
+        # Varios paquetes del mismo juego con un solo pago (como el "+" de la web):
+        # items = [{item_id, qty}, ...]. Se acepta también item_id + qty sueltos.
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            raw_items = [{"item_id": data.get("item_id"), "qty": data.get("qty")}]
         try:
-            gid, item_id = int(data.get("store_package_id") or 0), int(data.get("item_id") or 0)
-            qty = max(int(data.get("qty") or 1), 1)
-        except (TypeError, ValueError):
+            gid = int(data.get("store_package_id") or 0)
+            wanted = {}
+            for entry in raw_items:
+                iid = int((entry or {}).get("item_id") or 0)
+                wanted[iid] = wanted.get(iid, 0) + max(int((entry or {}).get("qty") or 1), 1)
+        except (TypeError, ValueError, AttributeError):
             return _err("Paquete inválido")
-        if qty > 20:
-            return _err("Cantidad demasiado alta")
+        if sum(wanted.values()) > 20:
+            return _err("Demasiadas recargas en una sola venta (máximo 20)")
         pkg = StorePackage.query.get(gid)
-        item = GamePackageItem.query.get(item_id)
-        if not pkg or not pkg.active or not item or not item.active or item.store_package_id != pkg.id:
-            return _err("Ese paquete ya no está disponible")
+        if not pkg or not pkg.active:
+            return _err("Ese juego ya no está disponible")
+        lines = []  # [(item, qty)]
+        for iid, line_qty in wanted.items():
+            line_item = GamePackageItem.query.get(iid)
+            if not line_item or not line_item.active or line_item.store_package_id != pkg.id:
+                return _err("Uno de los paquetes ya no está disponible")
+            lines.append((line_item, line_qty))
+        item, qty = lines[0][0], sum(q for _, q in lines)
+        items_title = " + ".join(f"{it.title}" + (f" ×{q}" if q > 1 else "") for it, q in lines)[:200]
 
         customer_id = str(data.get("customer_id") or "").strip()
         customer_zone = str(data.get("customer_zone") or "").strip()
@@ -717,17 +747,15 @@ def init_staff(app, db, store):
             nick = str(nick or "") if estado == "ok" else ""
 
         # Precio SIEMPRE desde la base de datos.
-        price_usd = round(float(item.price or 0) * qty, 2)
-        expected_bs = F("amount_from_usd")(float(item.price or 0) * qty, "BSD")
+        total_usd_raw = sum(float(it.price or 0) * q for it, q in lines)
+        price_usd = round(sum(round(float(it.price or 0), 2) * q for it, q in lines), 2)
+        expected_bs = F("amount_from_usd")(total_usd_raw, "BSD")
         if price_usd <= 0 or expected_bs <= 0:
             return _err("No se pudo calcular el precio (revisa la tasa)")
         bank_amount = float(lookup.bank_amount) if lookup.bank_amount is not None else None
-        amount_short = bank_amount is not None and bank_amount + 0.5 < float(expected_bs)
-        if amount_short and not data.get("confirm_short"):
-            return _err(
-                f"El cliente pagó Bs {bank_amount:,.2f} y el paquete cuesta Bs {float(expected_bs):,.2f}",
-                409, code="monto_menor", paid_bs=bank_amount, expected_bs=float(expected_bs),
-            )
+        # En WhatsApp los precios no son los de la web: el vendedor ve cuánto llegó
+        # al banco y decide. El precio web queda solo como referencia (expected_bs).
+        amount_short = False
 
         # Candado por referencia: dos vendedores con el mismo pago, solo uno pasa.
         if db.engine.dialect.name == "postgresql":
@@ -752,9 +780,9 @@ def init_staff(app, db, store):
             payer_phone=lookup.payer_phone or "", payer_payment_date=lookup.pay_date or "",
             payer_movement_type="", points_awarded=-1,
             items_json=json.dumps([{
-                "item_id": item.id, "qty": qty, "title": item.title,
-                "price": round(float(item.price or 0), 2), "cost_unit_usd": float(item.profit_net_usd or 0.0),
-            }]),
+                "item_id": it.id, "qty": q, "title": it.title,
+                "price": round(float(it.price or 0), 2), "cost_unit_usd": float(it.profit_net_usd or 0.0),
+            } for it, q in lines]),
         )
         F("_fill_order_fiscal_amounts")(order)
         try:
@@ -763,7 +791,7 @@ def init_staff(app, db, store):
             tag = StaffRefTag(
                 request_id=request_id, reference=lookup.reference, ref6=_ref6(lookup.reference),
                 profile_id=profile.id, channel=profile.name, order_id=order.id, store_package_id=pkg.id,
-                game_name=pkg.name or "", item_title=item.title or "", qty=qty, customer_id=customer_id,
+                game_name=pkg.name or "", item_title=items_title, qty=qty, customer_id=customer_id,
                 customer_zone=customer_zone, player_nick=nick[:200], price_usd=price_usd,
                 expected_bs=float(expected_bs), paid_bs=bank_amount, amount_short=bool(amount_short),
             )
@@ -780,6 +808,60 @@ def init_staff(app, db, store):
         _start_sale_thread(order.id, lookup.bank_status == "encontrado" and lookup.provider == "pabilo",
                            lookup.verification_id, bank_amount)
         return jsonify({"ok": True, "sale": _sale_state(tag, order)})
+
+    @app.route("/staff/api/sales/manual", methods=["POST"])
+    @staff_auth()
+    def staff_sale_manual():
+        """Recarga manual (algo que no está en el catálogo): no crea orden ni manda
+        nada a Revendedores; solo deja el pago registrado para que no se use otra vez."""
+        data = request.get_json(silent=True) or {}
+        profile = flask_g.staff
+        request_id = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("request_id") or ""))[:60]
+        if len(request_id) < 8:
+            return _err("Falta el identificador de la venta")
+        existing = StaffRefTag.query.filter_by(request_id=request_id).first()
+        if existing is not None:
+            return jsonify({"ok": True, "sale": _sale_state(existing), "repeated": True})
+        description = " ".join(str(data.get("description") or "").split())[:200]
+        if len(description) < 3:
+            return _err("Escribe qué se recargó")
+        customer_id = str(data.get("customer_id") or "").strip()[:120]
+
+        lookup = StaffLookup.query.filter_by(token=str(data.get("lookup_token") or "")).first()
+        if not lookup or lookup.profile_id != profile.id or lookup.used_order_id:
+            return _err("Consulta la referencia de nuevo", 409, code="lookup_invalido")
+        if lookup.created_at < datetime.utcnow() - timedelta(minutes=LOOKUP_MAX_AGE_MINUTES):
+            return _err("La consulta venció. Consulta la referencia de nuevo.", 409, code="lookup_invalido")
+        if lookup.bank_status not in ("encontrado", "desconocido"):
+            return _err("El banco no confirmó ese pago: no se puede registrar", 409, code="sin_pago")
+
+        if db.engine.dialect.name == "postgresql":
+            db.session.execute(text("SELECT pg_advisory_xact_lock(:k)"),
+                               {"k": _REF_LOCK_BASE + int(_ref6(lookup.reference) or 0)})
+        usage = _find_usage(lookup.reference)
+        if usage is not None:
+            db.session.rollback()
+            return jsonify({"ok": False, "error": usage["message"], "code": "referencia_usada", "usage": usage}), 409
+        bank_amount = float(lookup.bank_amount) if lookup.bank_amount is not None else None
+        verified = lookup.bank_status == "encontrado"
+        try:
+            tag = StaffRefTag(
+                request_id=request_id, reference=lookup.reference, ref6=_ref6(lookup.reference),
+                profile_id=profile.id, channel=profile.name, order_id=None, store_package_id=None,
+                game_name="Recarga manual", item_title=description, qty=1, customer_id=customer_id,
+                paid_bs=bank_amount, expected_bs=0.0, price_usd=0.0, result_state="manual_lista",
+                result_message="Recarga manual registrada" + ("" if verified else " (pago sin confirmar en el banco)"),
+            )
+            db.session.add(tag)
+            lookup.used_order_id = -1  # consulta consumida (no hay orden)
+            db.session.commit()
+        except Exception as exc:
+            db.session.rollback()
+            repeated = StaffRefTag.query.filter_by(request_id=request_id).first()
+            if repeated is not None:
+                return jsonify({"ok": True, "sale": _sale_state(repeated), "repeated": True})
+            return _err(f"No se pudo registrar ({type(exc).__name__})", 500)
+        return jsonify({"ok": True, "sale": _sale_state(tag)})
 
     @app.route("/staff/api/sales/<int:tag_id>", methods=["GET"])
     @staff_auth()
@@ -848,4 +930,5 @@ def init_staff(app, db, store):
         return jsonify({"ok": True, "sale": _sale_state(tag)})
 
     return {"StaffProfile": StaffProfile, "StaffSession": StaffSession, "StaffLookup": StaffLookup,
-            "StaffRefTag": StaffRefTag, "find_usage": _find_usage, "bank_lookup": _bank_lookup}
+            "StaffRefTag": StaffRefTag, "find_usage": _find_usage, "bank_lookup": _bank_lookup,
+            "manual_ref_used": _manual_ref_used}
