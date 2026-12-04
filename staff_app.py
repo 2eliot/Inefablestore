@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import wraps
@@ -43,6 +44,7 @@ _VE = timezone(timedelta(hours=-4))
 # Clave base del candado por referencia (pg_advisory_xact_lock); no choca con los
 # candados 9110xx de los hilos ni con el de despacho por orden (5.000.000.000 + id).
 _REF_LOCK_BASE = 7_300_000_000
+LIVE_PRICES_TTL_S = 600
 IVA_MODES = ("precio", "incluido", "ganancia")
 _WEEKDAYS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
 
@@ -327,8 +329,42 @@ def init_staff(app, db, store):
         mode = str(F("get_config_value")("staff_iva_mode", "precio") or "precio")
         return {"iva_percent": max(pct, 0.0), "iva_mode": mode if mode in IVA_MODES else "precio"}
 
+    _live = {"ts": 0.0, "prices": {}}
+
+    def _live_prices() -> dict:
+        """Precios que Revendedores cobra AHORA, por (producto, paquete). Se piden
+        al catálogo de Revendedores y se guardan 10 min en memoria; la copia de la
+        BD (que solo se refresca a mano desde el panel) puede estar vieja."""
+        now = time.time()
+        if now - _live["ts"] < LIVE_PRICES_TTL_S:
+            return _live["prices"]
+        _live["ts"] = now  # aunque falle se espera el TTL: no se insiste en cada venta
+        try:
+            base_url, api_key, _, _ = F("_revendedores_env")()
+            if not base_url or not api_key:
+                return _live["prices"]
+            for path in F("_revendedores_catalog_paths")():
+                resp = F("_requests_lib").get(f"{base_url}{path}", headers={"X-API-Key": api_key}, timeout=12)
+                if not resp.ok:
+                    continue
+                fresh = {}
+                for ent in F("_normalize_rev_catalog_payload")(resp.json()) or []:
+                    try:
+                        price = float((json.loads(ent.get("raw_json") or "{}") or {}).get("price") or 0)
+                    except Exception:
+                        price = 0.0
+                    if price > 0:
+                        fresh[(ent.get("remote_product_id"), ent.get("remote_package_id"))] = price
+                if fresh:
+                    _live["prices"] = fresh
+                    break
+        except Exception as exc:
+            print(f"[StaffApp] No se pudieron leer los precios de Revendedores: {exc}")
+        return _live["prices"]
+
     def _remote_costs() -> dict:
-        """{store_item_id: precio en Revendedores} según el catálogo sincronizado."""
+        """{store_item_id: precio en Revendedores}: el precio en vivo y, si
+        Revendedores no responde, el de la copia del catálogo en la BD."""
         out = {}
         try:
             Catalog = store["RevendedoresCatalogItem"]
@@ -340,6 +376,7 @@ def init_staff(app, db, store):
                     price = 0.0
                 if price > 0:
                     prices[(c.remote_product_id, c.remote_package_id)] = price
+            prices.update(_live_prices())
             for m in RevendedoresItemMapping.query.filter(RevendedoresItemMapping.active == True).all():  # noqa: E712
                 price = prices.get((m.remote_product_id, m.remote_package_id))
                 if price:
