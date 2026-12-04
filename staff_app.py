@@ -350,7 +350,10 @@ def init_staff(app, db, store):
                 fresh = {}
                 for ent in F("_normalize_rev_catalog_payload")(resp.json()) or []:
                     try:
-                        price = float((json.loads(ent.get("raw_json") or "{}") or {}).get("price") or 0)
+                        raw = json.loads(ent.get("raw_json") or "{}") or {}
+                        # "cost" = lo que Revendedores le paga al proveedor (solo lo
+                        # recibe esta tienda); si un paquete no lo trae, su precio.
+                        price = float(raw.get("cost") or 0) or float(raw.get("price") or 0)
                     except Exception:
                         price = 0.0
                     if price > 0:
