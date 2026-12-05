@@ -36,6 +36,7 @@ SESSION_DAYS = 30
 LOGIN_MAX_FAILS = 5
 LOGIN_LOCK_MINUTES = 10
 LOOKUP_MAX_AGE_MINUTES = 30
+LOOKUP_KEEP_DAYS = 30
 TAG_CONFLICT_DAYS = 15
 MIN_REFERENCE_DIGITS = 6
 MIN_PASSWORD_LENGTH = 8
@@ -634,7 +635,9 @@ def init_staff(app, db, store):
 
     def _cleanup_old_lookups():
         try:
-            limit = datetime.utcnow() - timedelta(hours=3)
+            # Se guardan 30 días: sirven para ver qué referencias consultó un
+            # vendedor sin registrar la recarga.
+            limit = datetime.utcnow() - timedelta(days=LOOKUP_KEEP_DAYS)
             for row in StaffLookup.query.filter(StaffLookup.created_at < limit).limit(50).all():
                 if row.capture_path and not row.used_order_id:
                     F("_delete_capture")(row.capture_path)
