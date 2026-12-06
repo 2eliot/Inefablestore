@@ -8561,6 +8561,7 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
         state.pop("error", None)
     order_obj.status = _order_status_from_auto_summary(summary)
     _save_order_automation_state(order_obj, state)
+    _level_pass["consume_units"](order_obj, units)
     db.session.commit()
     if state["success"]:
         _ensure_minigame_assignment(order_obj)
@@ -14875,6 +14876,14 @@ def create_order():
                 order_total_usd = round(sum(float(ent.get("price") or 0.0) * max(int(ent.get("qty") or 1), 1) for ent in items_list), 2)
         except Exception:
             pass
+        # Pases de nivel: solo los que ese ID tiene disponibles, y una sola vez.
+        try:
+            _lp_entries = json.loads(o.items_json or "[]") or [{"item_id": item_id, "qty": 1}]
+        except Exception:
+            _lp_entries = [{"item_id": item_id, "qty": 1}]
+        _lp_error = _level_pass["order_error"](gid, customer_id, _lp_entries)
+        if _lp_error:
+            return jsonify({"ok": False, "error": _lp_error}), 400
         canonical_amount = amount_from_usd(order_total_usd_raw, currency)
         if canonical_amount <= 0:
             return jsonify({"ok": False, "error": "No se pudo calcular un monto válido para la orden"}), 400
@@ -15769,6 +15778,7 @@ def _verify_order_processing_units_locked(o):
         auto_resp.pop("error", None)
     o.status = _order_status_from_auto_summary(summary)
     _save_order_automation_state(o, auto_resp)
+    _level_pass["consume_units"](o, units)
     db.session.commit()
     if auto_resp.get("success"):
         _ensure_minigame_assignment(o)
@@ -16194,7 +16204,7 @@ def store_game_items(gid: int):
         "subcat_label_a": (game.subcat_label_a or "Diamantes"),
         "subcat_label_b": (game.subcat_label_b or "Tarjetas"),
         "items": [
-            {"id": it.id, "title": it.title, "subtitle": (it.subtitle or ""), "price": it.price, "description": (it.description or ""), "sticker": (it.sticker or ""), "icon_path": (it.icon_path or ""), "no_discount": bool(it.no_discount), "is_subcat_b": bool(it.is_subcat_b), "points_reward": int(it.points_reward or 0)}
+            {"id": it.id, "title": it.title, "subtitle": (it.subtitle or ""), "price": it.price, "description": (it.description or ""), "sticker": (it.sticker or ""), "icon_path": (it.icon_path or ""), "no_discount": bool(it.no_discount), "is_subcat_b": bool(it.is_subcat_b), "points_reward": int(it.points_reward or 0), "level_pass": _level_pass["item_level_for"](it)}
             for it in items
         ]
     })
@@ -18212,6 +18222,10 @@ _fiscal_sync_thread.start()
 # App de vendedores (Android): registro único de referencias web + WhatsApp.
 from staff_app import init_staff  # noqa: E402
 _staff_app = init_staff(app, db, globals())
+
+# Pases de nivel de Free Fire: qué pases puede comprar cada ID (los revisa el navegador del dueño).
+from level_pass import init_level_pass  # noqa: E402
+_level_pass = init_level_pass(app, db, globals())
 
 
 if __name__ == "__main__":

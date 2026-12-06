@@ -1,0 +1,342 @@
+"""Pases de nivel de Free Fire: qué pases puede comprar cada ID de jugador.
+
+Un pase de nivel solo se puede comprar una vez por cuenta. Antes de vender uno,
+la tienda pregunta qué pases tiene disponibles ese ID. La consulta la hace un
+navegador en la PC del dueño (repite una acción grabada y lee el texto de la
+página); aquí solo se guarda la cola de consultas y el resultado.
+
+  cliente  -> POST /store/levelpass/check    pide revisar su ID (o recibe lo guardado)
+  cliente  -> GET  /store/levelpass/status   pregunta si ya está el resultado
+  navegador-> GET  /bot/levelpass/next       toma el siguiente ID a revisar
+  navegador-> POST /bot/levelpass/result     entrega el texto leído
+
+El ID solo se revisa la primera vez. Después manda lo guardado: cada pase que
+Revendedores entrega se descuenta de la lista de ese ID (`consume_units`).
+
+Se engancha al final de app.py con `init_level_pass(app, db, globals())`.
+"""
+
+import hmac
+import json
+import re
+import threading
+import time
+from datetime import datetime, timedelta
+
+from flask import jsonify, request
+
+# Texto que entrega la página consultada: "Paquete de Aumento de Nivel - Nivel 15"
+_TEXT_LEVEL_RE = re.compile(r"aumento\s+de\s+nivel\D{0,20}?(\d{1,3})", re.IGNORECASE)
+# Título del ítem en la tienda: "Pase de nivel 15"
+_ITEM_LEVEL_RE = re.compile(r"pase\s+de\s+nivel\s*(\d{1,3})", re.IGNORECASE)
+_PLAYER_ID_RE = re.compile(r"^\d{5,15}$")
+
+PENDING_MAX_SECONDS = 150      # nadie tomó la consulta en este tiempo: el navegador está apagado
+RUNNING_MAX_SECONDS = 240      # el navegador la tomó pero no entregó nada
+EMPTY_RESULT_HOURS = 6         # un resultado sin ningún pase se vuelve a revisar pasado este tiempo
+QUEUE_MAX = 25                 # consultas en espera a la vez
+IP_CHECK_LIMIT = 8             # consultas nuevas por IP...
+IP_CHECK_WINDOW = 600          # ...en estos segundos
+OPEN_ORDER_HOURS = 48          # una orden en curso con el mismo pase bloquea otra compra igual
+
+MSG_OFFLINE = "El buscador de pases no está disponible en este momento. Intenta de nuevo en unos minutos."
+MSG_FAILED = "No se pudo revisar ese ID. Intenta de nuevo."
+
+_api = {}
+
+
+def parse_levels(text):
+    """Niveles de pase que aparecen en el texto leído por el navegador."""
+    found = {int(m) for m in _TEXT_LEVEL_RE.findall(text or "")}
+    return sorted(level for level in found if 1 <= level <= 200)
+
+
+def item_level(title):
+    """Nivel del pase según el título del ítem, o None si no es un pase de nivel."""
+    match = _ITEM_LEVEL_RE.search(str(title or ""))
+    return int(match.group(1)) if match else None
+
+
+def _csv(levels):
+    return ",".join(str(level) for level in sorted(set(levels)))
+
+
+def _from_csv(value):
+    return sorted({int(part) for part in str(value or "").split(",") if part.strip().isdigit()})
+
+
+def init_level_pass(app, db, g):
+    get_config_value = g["get_config_value"]
+    GamePackageItem = g["GamePackageItem"]
+    Order = g["Order"]
+    client_ip = g.get("_gift_client_ip") or (lambda: request.remote_addr or "")
+
+    class LevelPassCheck(db.Model):
+        __tablename__ = "level_pass_checks"
+        id = db.Column(db.Integer, primary_key=True)
+        player_id = db.Column(db.String(40), nullable=False, unique=True)
+        status = db.Column(db.String(20), nullable=False, default="pending")  # pending|running|done|error
+        levels = db.Column(db.String(200), default="")         # pases que todavía puede comprar
+        found_levels = db.Column(db.String(200), default="")   # lo que leyó el navegador la primera vez
+        error = db.Column(db.String(300), default="")
+        requested_at = db.Column(db.DateTime, default=datetime.utcnow)
+        claimed_at = db.Column(db.DateTime, nullable=True)
+        checked_at = db.Column(db.DateTime, nullable=True)
+
+    with app.app_context():
+        try:
+            LevelPassCheck.__table__.create(db.engine, checkfirst=True)
+        except Exception:
+            db.session.rollback()   # otro worker la creó al mismo tiempo
+
+    # ------------------------------------------------------------ utilidades
+    def package_ids():
+        raw = str(get_config_value("levelpass_package_ids", "1") or "")
+        return {int(part) for part in raw.replace(";", ",").split(",") if part.strip().isdigit()}
+
+    def enabled_for(gid):
+        try:
+            return int(gid) in package_ids()
+        except Exception:
+            return False
+
+    def item_level_for(item):
+        """Nivel del pase si el ítem es un pase de nivel de un juego con la función activa."""
+        if not item or not enabled_for(getattr(item, "store_package_id", 0)):
+            return None
+        return item_level(item.title)
+
+    def _age(moment):
+        return (datetime.utcnow() - moment).total_seconds() if moment else 10 ** 9
+
+    def _settle(row):
+        """Cierra como fallida una consulta que el navegador nunca atendió."""
+        if row.status == "pending" and _age(row.requested_at) > PENDING_MAX_SECONDS:
+            row.status, row.error = "error", MSG_OFFLINE
+        elif row.status == "running" and _age(row.claimed_at) > RUNNING_MAX_SECONDS:
+            row.status, row.error = "error", MSG_FAILED
+        else:
+            return
+        db.session.commit()
+
+    def _is_fresh_result(row):
+        if row.status != "done":
+            return False
+        if _from_csv(row.found_levels):
+            return True   # ya se leyó una vez con pases: vale para siempre
+        return _age(row.checked_at) < EMPTY_RESULT_HOURS * 3600
+
+    def _payload(row):
+        if row is None:
+            return {"ok": True, "status": "none", "levels": []}
+        if row.status == "done":
+            return {"ok": True, "status": "done", "levels": _from_csv(row.levels)}
+        if row.status == "error":
+            return {"ok": True, "status": "error", "levels": [], "error": row.error or MSG_FAILED}
+        return {"ok": True, "status": "pending", "levels": []}
+
+    _ip_hits = {}
+    _ip_lock = threading.Lock()
+
+    def _ip_allowed(ip):
+        now = time.time()
+        with _ip_lock:
+            hits = [t for t in _ip_hits.get(ip, []) if now - t < IP_CHECK_WINDOW]
+            allowed = len(hits) < IP_CHECK_LIMIT
+            if allowed:
+                hits.append(now)
+            _ip_hits[ip] = hits
+            if len(_ip_hits) > 5000:
+                for key in [k for k, v in _ip_hits.items() if not v or now - v[-1] > IP_CHECK_WINDOW]:
+                    _ip_hits.pop(key, None)
+        return allowed
+
+    def _bot_authorized():
+        token = str(get_config_value("levelpass_bot_token", "") or "").strip()
+        sent = str(request.headers.get("X-Bot-Token") or "").strip()
+        return bool(token and sent and hmac.compare_digest(sent.encode(), token.encode()))
+
+    # ------------------------------------------------------- rutas del cliente
+    @app.route("/store/levelpass/check", methods=["POST"])
+    def store_levelpass_check():
+        data = request.get_json(silent=True) or {}
+        player_id = str(data.get("player_id") or "").strip()
+        if not enabled_for(data.get("gid")):
+            return jsonify({"ok": False, "error": "Este juego no tiene pases de nivel."}), 400
+        if not _PLAYER_ID_RE.match(player_id):
+            return jsonify({"ok": False, "error": "Escribe un ID de jugador válido."}), 400
+
+        row = LevelPassCheck.query.filter_by(player_id=player_id).first()
+        if row is not None:
+            _settle(row)
+            if _is_fresh_result(row) or row.status in ("pending", "running"):
+                return jsonify(_payload(row))
+
+        # Hay que mandar el ID al navegador: es lo único costoso, así que se limita.
+        if not _ip_allowed(client_ip()):
+            return jsonify({"ok": False, "error": "Demasiadas búsquedas seguidas. Espera unos minutos."}), 429
+        waiting = LevelPassCheck.query.filter(
+            LevelPassCheck.status == "pending",
+            LevelPassCheck.requested_at > datetime.utcnow() - timedelta(seconds=PENDING_MAX_SECONDS),
+        ).count()
+        if waiting >= QUEUE_MAX:
+            return jsonify({"ok": False, "error": "Hay muchas búsquedas en espera. Intenta en un minuto."}), 429
+        try:
+            if row is None:
+                row = LevelPassCheck(player_id=player_id)
+                db.session.add(row)
+            row.status, row.error = "pending", ""
+            row.requested_at, row.claimed_at = datetime.utcnow(), None
+            db.session.commit()
+        except Exception:
+            db.session.rollback()   # dos pedidos a la vez del mismo ID: gana el primero
+            row = LevelPassCheck.query.filter_by(player_id=player_id).first()
+        return jsonify(_payload(row))
+
+    @app.route("/store/levelpass/status")
+    def store_levelpass_status():
+        player_id = str(request.args.get("player_id") or "").strip()
+        if not _PLAYER_ID_RE.match(player_id):
+            return jsonify({"ok": False, "error": "ID inválido"}), 400
+        row = LevelPassCheck.query.filter_by(player_id=player_id).first()
+        if row is not None:
+            _settle(row)
+            if row.status == "done" and not _is_fresh_result(row):
+                row = None   # resultado vacío ya viejo: hay que volver a buscar
+        return jsonify(_payload(row))
+
+    # ----------------------------------------------------- rutas del navegador
+    @app.route("/bot/levelpass/next")
+    def bot_levelpass_next():
+        if not _bot_authorized():
+            return jsonify({"ok": False, "error": "No autorizado"}), 403
+        fresh = datetime.utcnow() - timedelta(seconds=PENDING_MAX_SECONDS)
+        for _ in range(3):
+            row = (LevelPassCheck.query
+                   .filter(LevelPassCheck.status == "pending", LevelPassCheck.requested_at > fresh)
+                   .order_by(LevelPassCheck.requested_at.asc()).first())
+            if row is None:
+                break
+            # Solo un navegador se lleva cada consulta.
+            taken = LevelPassCheck.query.filter_by(id=row.id, status="pending").update(
+                {"status": "running", "claimed_at": datetime.utcnow()}, synchronize_session=False)
+            db.session.commit()
+            if taken:
+                return jsonify({"ok": True, "job": {"id": row.id, "player_id": row.player_id}})
+        return jsonify({"ok": True, "job": None})
+
+    @app.route("/bot/levelpass/result", methods=["POST"])
+    def bot_levelpass_result():
+        if not _bot_authorized():
+            return jsonify({"ok": False, "error": "No autorizado"}), 403
+        data = request.get_json(silent=True) or {}
+        try:
+            row = LevelPassCheck.query.get(int(data.get("job_id")))
+        except Exception:
+            row = None
+        if row is None:
+            return jsonify({"ok": False, "error": "Consulta desconocida"}), 404
+        if row.status != "running":
+            # Entrega repetida o fuera de tiempo: lo guardado no se pisa.
+            return jsonify({"ok": True, "summary": "consulta ya cerrada"})
+        if data.get("ok") and isinstance(data.get("text"), str):
+            levels = parse_levels(data["text"])
+            row.status, row.error = "done", ""
+            row.levels = row.found_levels = _csv(levels)
+            row.checked_at = datetime.utcnow()
+            summary = f"ID {row.player_id}: " + (
+                "pases " + ", ".join(str(level) for level in levels) if levels else "sin pases disponibles")
+        else:
+            row.status = "error"
+            row.error = MSG_FAILED
+            summary = f"ID {row.player_id}: consulta fallida"
+        db.session.commit()
+        return jsonify({"ok": True, "summary": summary})
+
+    # ------------------------------------------- enganches con las órdenes
+    def order_error(gid, player_id, entries, exclude_order_id=None):
+        """Motivo por el que la orden no puede llevar esos pases, o None si puede.
+
+        `entries` es la lista de ítems de la orden: [{"item_id", "qty", ...}].
+        """
+        if not enabled_for(gid):
+            return None
+        wanted = {}
+        for entry in entries or []:
+            try:
+                item = GamePackageItem.query.get(int(entry.get("item_id")))
+                qty = max(int(entry.get("qty") or 1), 1)
+            except Exception:
+                continue
+            level = item_level_for(item)
+            if level is None:
+                continue
+            wanted[level] = wanted.get(level, 0) + qty
+            wanted.setdefault(("item", level), item.id)
+        levels = sorted(key for key in wanted if isinstance(key, int))
+        if not levels:
+            return None
+        if any(wanted[level] > 1 for level in levels):
+            return "Cada pase de nivel solo se puede comprar una vez por cuenta."
+        player_id = str(player_id or "").strip()
+        row = LevelPassCheck.query.filter_by(player_id=player_id).first() if player_id else None
+        if row is None or not _is_fresh_result(row):
+            return 'Primero pulsa "Buscar pase de nivel" con tu ID para ver qué pases puedes comprar.'
+        available = set(_from_csv(row.levels))
+        missing = [level for level in levels if level not in available]
+        if missing:
+            return f"Este ID no tiene disponible el pase de nivel {missing[0]}."
+        # Una orden del mismo ID que todavía no termina y ya lleva ese pase.
+        since = datetime.utcnow() - timedelta(hours=OPEN_ORDER_HOURS)
+        item_ids = {wanted[("item", level)]: level for level in levels}
+        open_orders = Order.query.filter(
+            Order.customer_id == player_id, Order.status.in_(("pending", "approved")),
+            Order.created_at > since).all()
+        for other in open_orders:
+            if exclude_order_id and other.id == exclude_order_id:
+                continue
+            try:
+                other_entries = json.loads(other.items_json or "[]") or []
+            except Exception:
+                other_entries = []
+            other_ids = {int(e.get("item_id") or 0) for e in other_entries if isinstance(e, dict)}
+            other_ids.add(int(other.item_id or 0))
+            for item_id, level in item_ids.items():
+                if item_id in other_ids:
+                    return f"Ya tienes una orden en curso con el pase de nivel {level} para este ID."
+        return None
+
+    def consume_units(order_obj, units):
+        """Descuenta del ID los pases de nivel que Revendedores ya entregó.
+
+        Se llama cada vez que se actualizan las unidades de una orden; repetirlo
+        no cambia nada. Nunca debe tumbar el cierre de la orden.
+        """
+        try:
+            if not enabled_for(getattr(order_obj, "store_package_id", 0)):
+                return
+            done = set()
+            for unit in units or []:
+                if str(unit.get("status") or "") != "completed":
+                    continue
+                level = item_level_for(GamePackageItem.query.get(int(unit.get("store_item_id") or 0)))
+                if level is not None:
+                    done.add(level)
+            player_id = str(getattr(order_obj, "customer_id", "") or "").strip()
+            if not done or not player_id:
+                return
+            row = LevelPassCheck.query.filter_by(player_id=player_id).first()
+            if row is None:
+                return
+            left = [level for level in _from_csv(row.levels) if level not in done]
+            if _csv(left) != (row.levels or ""):
+                row.levels = _csv(left)   # se guarda con el commit de la orden
+        except Exception as exc:
+            try:
+                app.logger.warning("level_pass consume_units: %s", exc)
+            except Exception:
+                pass
+
+    _api.update(order_error=order_error, consume_units=consume_units, item_level_for=item_level_for,
+                enabled_for=enabled_for, model=LevelPassCheck)
+    return _api
