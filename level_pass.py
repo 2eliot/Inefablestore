@@ -31,7 +31,9 @@ _TEXT_LEVEL_RE = re.compile(r"aumento\s+de\s+nivel\D{0,20}?(\d{1,3})", re.IGNORE
 _ITEM_LEVEL_RE = re.compile(r"pase\s+de\s+nivel\s*(\d{1,3})", re.IGNORECASE)
 _PLAYER_ID_RE = re.compile(r"^\d{5,15}$")
 
-PENDING_MAX_SECONDS = 150      # nadie tomó la consulta en este tiempo: el navegador está apagado
+PENDING_MAX_SECONDS = 150      # sin señales del navegador en este tiempo: está apagado
+QUEUE_MAX_SECONDS = 900        # espera máxima en la fila, aunque el navegador esté trabajando
+JOB_SECONDS = 40               # lo que tarda una consulta, para calcular la espera
 RUNNING_MAX_SECONDS = 240      # el navegador la tomó pero no entregó nada
 EMPTY_RESULT_HOURS = 6         # un resultado sin ningún pase se vuelve a revisar pasado este tiempo
 QUEUE_MAX = 25                 # consultas en espera a la vez
@@ -67,6 +69,7 @@ def _from_csv(value):
 
 def init_level_pass(app, db, g):
     get_config_value = g["get_config_value"]
+    set_config_value = g["set_config_value"]
     GamePackageItem = g["GamePackageItem"]
     Order = g["Order"]
     client_ip = g.get("_gift_client_ip") or (lambda: request.remote_addr or "")
@@ -109,9 +112,51 @@ def init_level_pass(app, db, g):
     def _age(moment):
         return (datetime.utcnow() - moment).total_seconds() if moment else 10 ** 9
 
+    _seen = {"saved": 0.0}
+
+    def _mark_bot_seen():
+        """Apunta que el navegador dio señales de vida (como mucho una vez cada 20 s)."""
+        if time.time() - _seen["saved"] < 20:
+            return
+        _seen["saved"] = time.time()
+        try:
+            set_config_value("levelpass_bot_seen", datetime.utcnow().isoformat())
+        except Exception:
+            db.session.rollback()
+
+    def _bot_alive():
+        """El navegador está conectado: preguntó hace poco o está haciendo una consulta."""
+        try:
+            seen = datetime.fromisoformat(str(get_config_value("levelpass_bot_seen", "") or ""))
+            if _age(seen) < PENDING_MAX_SECONDS:
+                return True
+        except Exception:
+            pass
+        working = LevelPassCheck.query.filter(
+            LevelPassCheck.status == "running",
+            LevelPassCheck.claimed_at > datetime.utcnow() - timedelta(seconds=RUNNING_MAX_SECONDS)).first()
+        return working is not None
+
+    def _position(row):
+        """Puesto en la fila: 1 = es el siguiente (o se está revisando ahora)."""
+        if row.status == "running":
+            return 1
+        since = datetime.utcnow() - timedelta(seconds=QUEUE_MAX_SECONDS)
+        ahead = LevelPassCheck.query.filter(
+            LevelPassCheck.id != row.id,
+            db.or_(
+                db.and_(LevelPassCheck.status == "pending", LevelPassCheck.requested_at > since,
+                        LevelPassCheck.requested_at < row.requested_at),
+                db.and_(LevelPassCheck.status == "running",
+                        LevelPassCheck.claimed_at > datetime.utcnow() - timedelta(seconds=RUNNING_MAX_SECONDS)),
+            )).count()
+        return ahead + 1
+
     def _settle(row):
         """Cierra como fallida una consulta que el navegador nunca atendió."""
-        if row.status == "pending" and _age(row.requested_at) > PENDING_MAX_SECONDS:
+        waited = _age(row.requested_at)
+        if row.status == "pending" and (waited > QUEUE_MAX_SECONDS or (
+                waited > PENDING_MAX_SECONDS and not _bot_alive())):
             row.status, row.error = "error", MSG_OFFLINE
         elif row.status == "running" and _age(row.claimed_at) > RUNNING_MAX_SECONDS:
             row.status, row.error = "error", MSG_FAILED
@@ -133,7 +178,9 @@ def init_level_pass(app, db, g):
             return {"ok": True, "status": "done", "levels": _from_csv(row.levels)}
         if row.status == "error":
             return {"ok": True, "status": "error", "levels": [], "error": row.error or MSG_FAILED}
-        return {"ok": True, "status": "pending", "levels": []}
+        position = _position(row)
+        return {"ok": True, "status": "pending", "levels": [], "position": position,
+                "wait_seconds": position * JOB_SECONDS}
 
     _ip_hits = {}
     _ip_lock = threading.Lock()
@@ -177,7 +224,7 @@ def init_level_pass(app, db, g):
             return jsonify({"ok": False, "error": "Demasiadas búsquedas seguidas. Espera unos minutos."}), 429
         waiting = LevelPassCheck.query.filter(
             LevelPassCheck.status == "pending",
-            LevelPassCheck.requested_at > datetime.utcnow() - timedelta(seconds=PENDING_MAX_SECONDS),
+            LevelPassCheck.requested_at > datetime.utcnow() - timedelta(seconds=QUEUE_MAX_SECONDS),
         ).count()
         if waiting >= QUEUE_MAX:
             return jsonify({"ok": False, "error": "Hay muchas búsquedas en espera. Intenta en un minuto."}), 429
@@ -210,7 +257,8 @@ def init_level_pass(app, db, g):
     def bot_levelpass_next():
         if not _bot_authorized():
             return jsonify({"ok": False, "error": "No autorizado"}), 403
-        fresh = datetime.utcnow() - timedelta(seconds=PENDING_MAX_SECONDS)
+        _mark_bot_seen()
+        fresh = datetime.utcnow() - timedelta(seconds=QUEUE_MAX_SECONDS)
         for _ in range(3):
             row = (LevelPassCheck.query
                    .filter(LevelPassCheck.status == "pending", LevelPassCheck.requested_at > fresh)
@@ -234,6 +282,7 @@ def init_level_pass(app, db, g):
             row = LevelPassCheck.query.get(int(data.get("job_id")))
         except Exception:
             row = None
+        _mark_bot_seen()
         if row is None:
             return jsonify({"ok": False, "error": "Consulta desconocida"}), 404
         if row.status != "running":
