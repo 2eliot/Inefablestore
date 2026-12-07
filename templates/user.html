@@ -22,6 +22,27 @@
   @media (max-width: 700px) { .grid-2 { grid-template-columns: 1fr; } }
   @media (max-width: 900px) { .user-grid { grid-template-columns: 1fr; } }
 
+  /* Pagos por completar: arriba del todo, imposible de no ver */
+  #pay-pending { display:grid; gap:12px; margin-bottom:16px; }
+  #pay-pending[hidden] { display:none; }
+  .pp-box { border:2px solid #f0a52a; background:linear-gradient(180deg, rgba(240,165,42,0.14), rgba(240,165,42,0.04)); border-radius:14px; padding:16px; color:#f3f4f6; box-shadow:0 12px 30px rgba(0,0,0,.35); }
+  .pp-box-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .pp-box-head h3 { margin:0; font-size:18px; font-weight:900; color:#f0a52a; }
+  .pp-box-tag { margin-left:auto; font-size:12px; font-weight:800; color:#1a1205; background:#f0a52a; border-radius:999px; padding:3px 10px; }
+  .pp-box-desc { margin:6px 0 12px; font-size:13.5px; line-height:1.5; color:#d1d5db; }
+  .pp-box-order { font-size:13px; color:#cbd5e1; margin-bottom:12px; }
+  .pp-box-order b { color:#f3f4f6; }
+  .pp-box-sum { display:grid; grid-template-columns:1fr 1fr 1.3fr; gap:8px; margin-bottom:12px; }
+  .pp-box-sum div { background:rgba(15,16,19,0.55); border:1px solid rgba(148,163,184,0.15); border-radius:10px; padding:8px 10px; }
+  .pp-box-sum span { display:block; font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:#9ca3af; }
+  .pp-box-sum b { font-size:15px; }
+  .pp-box-sum .pp-box-falta { border-color:#3ee07f; background:rgba(62,224,127,0.08); }
+  .pp-box-sum .pp-box-falta b { font-size:20px; color:#3ee07f; }
+  .pp-box-steps { margin:0 0 14px; padding-left:20px; font-size:13px; line-height:1.6; color:#d1d5db; }
+  .pp-box-btn { display:block; text-align:center; background:#f0a52a; color:#1a1205; font-weight:900; font-size:15px; padding:13px; border-radius:10px; text-decoration:none; }
+  .pp-box-btn:hover { filter:brightness(1.07); }
+  @media (max-width: 520px) { .pp-box-sum { grid-template-columns:1fr 1fr; } .pp-box-sum .pp-box-falta { grid-column:1/-1; text-align:center; } }
+
   /* Mini influencer panel */
   .mini-banner { border-radius: 14px; padding: 12px 14px; font-weight: 700; font-size: 13px; line-height: 1.5; margin-top: 16px; border: 1px solid transparent; }
   .mini-banner--pending { background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.35); color: #fcd34d; }
@@ -153,6 +174,8 @@
     }).catch(function () {});
   </script>
 
+  <div id="pay-pending" hidden aria-live="polite"></div>
+
   <div class="user-grid">
     <div class="user-card">
       <div class="user-header">
@@ -185,8 +208,8 @@
     </div>
     <div class="side-card">
       <div style="display:flex; align-items:center; justify-content: space-between;">
-        <strong>Mis órdenes procesadas</strong>
-        <span class="muted" style="font-size:12px;">Aprobadas</span>
+        <strong>Mis órdenes</strong>
+        <span class="muted" style="font-size:12px;">Últimas 50</span>
       </div>
       <div style="display:grid; gap:8px;">
         <input id="q-email" class="input" type="email" placeholder="Tu correo (opcional)">

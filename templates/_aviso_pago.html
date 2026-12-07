@@ -15,7 +15,8 @@
 </div>
 <script>
 (function () {
-  if (/^\/gracias\//.test(location.pathname) || /^\/admin/.test(location.pathname)) return;
+  // En /user el aviso va como tarjeta grande dentro del perfil (static/js/user.js).
+  if (/^\/gracias\//.test(location.pathname) || /^\/admin/.test(location.pathname) || /^\/user\/?$/.test(location.pathname)) return;
   var caja = document.getElementById('aviso-pago');
   if (!caja) return;
   var CLAVE = 'aviso_pago_oculto';

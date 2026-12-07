@@ -218,9 +218,11 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     items.forEach(o => {
       const row = document.createElement('div');
-      const statusMeta = orderStatusMeta(o.status);
+      const statusMeta = o.underpaid
+        ? { label: 'Pago incompleto', color: '#f0a52a', border: '#f0a52a' }
+        : orderStatusMeta(o.status);
       row.className = 'order-mini';
-      row.style.border = `1px solid ${statusMeta.border}`;
+      row.style.border = `${o.underpaid ? 2 : 1}px solid ${statusMeta.border}`;
       row.style.borderRadius = '10px';
       row.style.padding = '8px 10px';
       row.innerHTML = `
@@ -237,6 +239,51 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   if (btnMyOrders) btnMyOrders.addEventListener('click', fetchMyOrders);
+
+  // Pagos por completar: tarjeta destacada arriba del perfil (una por pedido).
+  const payPending = document.getElementById('pay-pending');
+  function bsFmt(n) {
+    return 'Bs ' + Number(n || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function renderPayPending(list) {
+    if (!payPending) return;
+    if (!list || !list.length) { payPending.hidden = true; payPending.innerHTML = ''; return; }
+    payPending.innerHTML = list.map(p => {
+      const what = [p.package, p.player ? 'ID ' + p.player : ''].filter(Boolean).map(escapeHtml).join(' · ');
+      const sum = (p.total || p.paid) ? `
+        <div class="pp-box-sum">
+          <div><span>Total</span><b>${bsFmt(p.total)}</b></div>
+          <div><span>Ya pagaste</span><b>${bsFmt(p.paid)}</b></div>
+          <div class="pp-box-falta"><span>Te falta</span><b>${bsFmt(p.remaining)}</b></div>
+        </div>` : '';
+      return `
+        <div class="pp-box">
+          <div class="pp-box-head">
+            <h3>⚠️ Tienes un pago por completar</h3>
+            <span class="pp-box-tag">Pedido #${Number(p.order_id)}</span>
+          </div>
+          <p class="pp-box-desc">Recibimos un pago menor al total de tu pedido. Tu recarga está en espera: paga solo lo que falta y se procesa sola.</p>
+          ${what ? `<div class="pp-box-order">Pedido: <b>${what}</b></div>` : ''}
+          ${sum}
+          <ol class="pp-box-steps">
+            <li>Haz un Pago Móvil por <b>${bsFmt(p.remaining)}</b> (los datos salen en el siguiente paso).</li>
+            <li>Toca el botón <b>Completar pago</b>.</li>
+            <li>Escribe la referencia de ese pago nuevo y listo.</li>
+          </ol>
+          <a class="pp-box-btn" href="${escapeHtml(p.url || ('/gracias/' + Number(p.order_id)))}">Completar pago · faltan ${bsFmt(p.remaining)}</a>
+        </div>`;
+    }).join('');
+    payPending.hidden = false;
+  }
+  async function loadPayPending() {
+    if (!payPending) return;
+    try {
+      const res = await fetch('/auth/me/pagos-pendientes', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await res.json();
+      renderPayPending((data && data.pendientes) || []);
+    } catch (_) { /* sin aviso si falla */ }
+  }
+  loadPayPending();
 
   // Hide filters for non-admin users
   if (!IS_ADMIN) {

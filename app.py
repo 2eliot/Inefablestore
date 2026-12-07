@@ -5509,6 +5509,9 @@ def _underpaid_orders_for_viewer() -> list:
     conds = []
     if user.get("role") == "user" and user.get("user_id"):
         conds.append(Order.user_id == int(user["user_id"]))
+    elif user.get("role") == "admin" and ADMIN_EMAIL:
+        # El admin no tiene user_id: ve los pedidos hechos con su correo (p. ej. pruebas).
+        conds.append(db.func.lower(Order.email) == ADMIN_EMAIL.strip().lower())
     if ids:
         conds.append(Order.id.in_(list(ids)))
     if not conds:
@@ -5518,7 +5521,15 @@ def _underpaid_orders_for_viewer() -> list:
         st = _pabilo_get_payment_state(o)
         if st.get("underpaid"):
             summary = _order_partial_summary(o, st)
-            out.append({"order_id": o.id, "remaining": float(summary["remaining"]), "url": f"/gracias/{o.id}"})
+            try:
+                meta = _thanks_order_display_meta(o) or {}
+            except Exception:
+                meta = {}
+            out.append({"order_id": o.id, "remaining": float(summary["remaining"]), "url": f"/gracias/{o.id}",
+                        "total": float(summary["total"]), "paid": float(summary["paid"]),
+                        "package": str(meta.get("package_display") or ""),
+                        "player": str(meta.get("player_display") or ""),
+                        "created_at": o.created_at.isoformat() if o.created_at else ""})
     return out
 
 
