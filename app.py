@@ -18234,6 +18234,10 @@ _fiscal_sync_thread.start()
 from staff_app import init_staff  # noqa: E402
 _staff_app = init_staff(app, db, globals())
 
+# App de minijuegos (Android): entrada con la cuenta de la tienda, Google incluido.
+from app_login import init_app_login  # noqa: E402
+_app_login = init_app_login(app, db, globals())
+
 # Pases de nivel de Free Fire: qué pases puede comprar cada ID (los revisa el navegador del dueño).
 from level_pass import init_level_pass  # noqa: E402
 _level_pass = init_level_pass(app, db, globals())

@@ -1,0 +1,191 @@
+"""Entrada de la app Android «Inefable Juegos» con la cuenta de la tienda.
+
+La app no registra nada en Google: abre el navegador del teléfono en
+/app/entrar, el cliente inicia sesión ahí igual que en la web (Google incluido)
+y la página lo devuelve a la app con un código de un solo uso.
+
+  1. La app genera un `verifier` secreto y abre
+     /app/entrar?challenge=<sha256(verifier) en base64url>&state=<azar>
+  2. Con sesión de cliente, la página ofrece «Volver a la app» →
+     inefablejuegos://auth?code=...&state=...
+  3. La app cambia el código en POST /app/canjear {code, verifier}: recibe la
+     sesión de la tienda (cookie) y un `app_token` de 30 días.
+  4. Cuando la cookie vence (3 h), POST /app/renovar {app_token} la repone sin
+     volver a pedir Google.
+
+El código va firmado con SECRET_KEY, dura 3 minutos, sirve una sola vez y solo
+lo puede canjear quien tenga el `verifier` (otra app que intercepte el enlace
+no lo tiene). Del `app_token` se guarda solo su SHA-256.
+"""
+
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+from datetime import datetime, timedelta
+
+from flask import jsonify, render_template, request, session
+from itsdangerous import BadData, URLSafeTimedSerializer
+from sqlalchemy.exc import IntegrityError
+
+APP_SCHEME = "inefablejuegos"
+CODE_MAX_AGE_SECONDS = 180
+TOKEN_DAYS = 30
+MAX_TOKENS_PER_USER = 5
+
+_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_STATE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_VERIFIER_RE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
+
+
+def challenge_for(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def init_app_login(app, db, store):
+    """`store` es el globals() de app.py."""
+
+    User = store["User"]
+
+    class AppLoginCode(db.Model):
+        """Códigos ya canjeados: garantiza un solo uso."""
+        __tablename__ = "app_login_codes"
+        id = db.Column(db.Integer, primary_key=True)
+        code_hash = db.Column(db.String(64), unique=True, nullable=False)
+        created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+    class AppLoginToken(db.Model):
+        __tablename__ = "app_login_tokens"
+        id = db.Column(db.Integer, primary_key=True)
+        token_hash = db.Column(db.String(64), unique=True, nullable=False)
+        user_id = db.Column(db.Integer, nullable=False, index=True)
+        created_at = db.Column(db.DateTime, default=datetime.utcnow)
+        expires_at = db.Column(db.DateTime, nullable=False)
+
+    with app.app_context():
+        for model in (AppLoginCode, AppLoginToken):
+            try:
+                model.__table__.create(db.engine, checkfirst=True)
+            except Exception:
+                pass  # otro worker la creó a la vez
+
+    def _serializer():
+        return URLSafeTimedSerializer(app.secret_key, salt="app-login-code")
+
+    def _hash(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    def _err(message, status=400):
+        return jsonify({"ok": False, "error": message}), status
+
+    def _session_customer():
+        """Usuario cliente de la sesión web (no admin, contador ni afiliado)."""
+        u = session.get("user") or {}
+        if u.get("role") != "user" or not u.get("user_id"):
+            return None
+        try:
+            return db.session.get(User, int(u["user_id"]))
+        except Exception:
+            return None
+
+    def _set_session(user_row):
+        session["user"] = {"email": user_row.email, "role": "user",
+                           "user_id": user_row.id, "name": user_row.name}
+        return session["user"]
+
+    def _no_store(resp):
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        return resp
+
+    @app.route("/app/entrar", methods=["GET"])
+    def app_login_page():
+        challenge = (request.args.get("challenge") or "").strip()
+        state = (request.args.get("state") or "").strip()
+        valid = bool(_CHALLENGE_RE.match(challenge) and _STATE_RE.match(state))
+        user_row = _session_customer() if valid else None
+        other_role = bool(valid and not user_row and (session.get("user") or {}).get("role"))
+        back_url = ""
+        if user_row:
+            code = _serializer().dumps({"u": int(user_row.id), "c": challenge})
+            back_url = f"{APP_SCHEME}://auth?code={code}&state={state}"
+        resp = app.make_response(render_template(
+            "app_entrar.html", valid=valid, user_row=user_row, back_url=back_url,
+            other_role=other_role,
+        ))
+        return _no_store(resp)
+
+    @app.route("/app/canjear", methods=["POST"])
+    def app_login_exchange():
+        data = request.get_json(silent=True) or {}
+        code = str(data.get("code") or "").strip()
+        verifier = str(data.get("verifier") or "").strip()
+        if not code or len(code) > 600 or not _VERIFIER_RE.match(verifier):
+            return _err("Solicitud inválida")
+        try:
+            payload = _serializer().loads(code, max_age=CODE_MAX_AGE_SECONDS)
+        except BadData:
+            return _err("El enlace venció. Vuelve a iniciar sesión desde la app.", 401)
+        expected = str((payload or {}).get("c") or "")
+        if not hmac.compare_digest(challenge_for(verifier), expected):
+            return _err("Este inicio de sesión no pertenece a esta app.", 401)
+
+        now = datetime.utcnow()
+        try:
+            db.session.add(AppLoginCode(code_hash=_hash(code)))
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return _err("Este enlace ya se usó. Vuelve a iniciar sesión desde la app.", 401)
+
+        user_row = db.session.get(User, int(payload.get("u") or 0))
+        if not user_row:
+            return _err("Cuenta no encontrada", 401)
+
+        token = secrets.token_urlsafe(32)
+        db.session.add(AppLoginToken(token_hash=_hash(token), user_id=user_row.id,
+                                     expires_at=now + timedelta(days=TOKEN_DAYS)))
+        db.session.commit()
+        try:
+            # Limpieza: códigos viejos, tokens vencidos y los más antiguos del usuario.
+            AppLoginCode.query.filter(AppLoginCode.created_at < now - timedelta(days=1)).delete(synchronize_session=False)
+            AppLoginToken.query.filter(AppLoginToken.expires_at < now).delete(synchronize_session=False)
+            keep = [r.id for r in AppLoginToken.query.filter_by(user_id=user_row.id)
+                    .order_by(AppLoginToken.id.desc()).limit(MAX_TOKENS_PER_USER).all()]
+            if keep:
+                AppLoginToken.query.filter(AppLoginToken.user_id == user_row.id,
+                                           ~AppLoginToken.id.in_(keep)).delete(synchronize_session=False)
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+        return _no_store(jsonify({"ok": True, "user": _set_session(user_row), "app_token": token}))
+
+    def _token_row(data):
+        token = str((data or {}).get("app_token") or "").strip()
+        if not token or len(token) > 200:
+            return None
+        return AppLoginToken.query.filter_by(token_hash=_hash(token)).first()
+
+    @app.route("/app/renovar", methods=["POST"])
+    def app_login_renew():
+        row = _token_row(request.get_json(silent=True))
+        if not row or row.expires_at < datetime.utcnow():
+            return _err("Sesión vencida, entra de nuevo", 401)
+        user_row = db.session.get(User, int(row.user_id))
+        if not user_row:
+            return _err("Cuenta no encontrada", 401)
+        return _no_store(jsonify({"ok": True, "user": _set_session(user_row)}))
+
+    @app.route("/app/salir", methods=["POST"])
+    def app_login_logout():
+        row = _token_row(request.get_json(silent=True))
+        if row:
+            db.session.delete(row)
+            db.session.commit()
+        session.pop("user", None)
+        return jsonify({"ok": True})
+
+    return {"challenge_for": challenge_for}
