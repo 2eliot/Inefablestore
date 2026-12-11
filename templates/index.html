@@ -930,6 +930,9 @@
         let productsOpen = false;    // selector de productos expandido ("+N juegos")
         let giftEnabledGlobal = false;   // canje de códigos activo (config del admin)
         let ruletaCfgForGame = null;     // config de la ruleta del juego seleccionado
+        // Minijuegos (canje, ruleta, sorteo): desde 2026-12-11 viven solo en la app Inefable Juegos.
+        // Para volver a mostrarlos en la web: AppConfig web_minigames_enabled = 1.
+        const webMinigamesOn = {{ 'true' if get_config_value('web_minigames_enabled', '0') == '1' else 'false' }};
         const sorteoGid = {{ sorteo_gid|default(0)|int }};   // juego del sorteo diario (botón 🏆 → /sorteo)
 
         function isMobileView() { return window.matchMedia('(max-width: 859px)').matches; }
@@ -1036,7 +1039,7 @@
             if (sorteoBtn) sorteoBtn.hidden = !sorteoOn;
             if (giftBtn) giftBtn.hidden = !giftEnabledGlobal;
             if (ruletaBtn) ruletaBtn.hidden = !ruletaOn;
-            if (fan) fan.style.display = (giftEnabledGlobal || ruletaOn || sorteoOn) ? 'block' : 'none';
+            if (fan) fan.style.display = (webMinigamesOn && (giftEnabledGlobal || ruletaOn || sorteoOn)) ? 'block' : 'none';
         }
         window.__setGiftEnabled = function (on) { giftEnabledGlobal = !!on; syncFanVisibility(); };
 

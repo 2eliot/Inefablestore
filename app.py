@@ -11863,6 +11863,9 @@ def mini_landing():
 @app.route("/sorteo")
 def sorteo_page():
     """Página del sorteo diario (se llega con el botón 🏆 de la rueda lateral)."""
+    # Los minijuegos viven solo en la app Inefable Juegos (web_minigames_enabled = 1 los devuelve a la web).
+    if get_config_value("web_minigames_enabled", "0") != "1":
+        return redirect("/")
     return render_template(
         "sorteo.html",
         logo_url=get_config_value("logo_path", ""),
