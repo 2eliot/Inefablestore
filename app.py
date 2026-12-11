@@ -18241,6 +18241,10 @@ _staff_app = init_staff(app, db, globals())
 from app_login import init_app_login  # noqa: E402
 _app_login = init_app_login(app, db, globals())
 
+# App de minijuegos: ruleta en vivo (inscripción por ID, la lanza el dueño) e historial de canjes.
+from app_wheel import init_app_wheel  # noqa: E402
+_app_wheel = init_app_wheel(app, db, globals())
+
 # Pases de nivel de Free Fire: qué pases puede comprar cada ID (los revisa el navegador del dueño).
 from level_pass import init_level_pass  # noqa: E402
 _level_pass = init_level_pass(app, db, globals())
