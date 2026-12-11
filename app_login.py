@@ -37,6 +37,11 @@ MAX_TOKENS_PER_USER = 5
 _CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _STATE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _VERIFIER_RE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
+_DEVICE_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+# Contador de personas en la app: cuenta teléfonos con señal en esta ventana.
+PRESENCE_WINDOW_SECONDS = 75
+PRESENCE_MAX_PER_IP = 5
 
 
 def challenge_for(verifier: str) -> str:
@@ -187,5 +192,59 @@ def init_app_login(app, db, store):
             db.session.commit()
         session.pop("user", None)
         return jsonify({"ok": True})
+
+    # ------------------------------------------------------- personas en la app
+    class AppPresence(db.Model):
+        """Último latido de cada teléfono con la app abierta."""
+        __tablename__ = "app_presence"
+        id = db.Column(db.Integer, primary_key=True)
+        device_hash = db.Column(db.String(64), unique=True, nullable=False)
+        ip = db.Column(db.String(64), default="", index=True)
+        last_seen = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+    with app.app_context():
+        try:
+            AppPresence.__table__.create(db.engine, checkfirst=True)
+        except Exception:
+            pass
+
+    client_ip = store.get("_gift_client_ip") or (lambda: request.remote_addr or "")
+
+    @app.route("/app/presencia", methods=["POST"])
+    def app_presence_ping():
+        """La app lo llama cada ~30 s mientras está en pantalla. Devuelve cuántos
+        teléfonos distintos dieron señal en la última ventana."""
+        device = str((request.get_json(silent=True) or {}).get("device") or "").strip()
+        if not _DEVICE_RE.match(device):
+            return _err("Solicitud inválida")
+        now = datetime.utcnow()
+        since = now - timedelta(seconds=PRESENCE_WINDOW_SECONDS)
+        dev_hash = _hash(device)
+        ip = str(client_ip() or "")[:64]
+        try:
+            updated = AppPresence.query.filter_by(device_hash=dev_hash).update(
+                {AppPresence.last_seen: now, AppPresence.ip: ip}, synchronize_session=False)
+            if not updated:
+                # Tope por conexión: un mismo origen no puede inflar el contador.
+                same_ip = AppPresence.query.filter(AppPresence.ip == ip, AppPresence.last_seen >= since).count()
+                if same_ip < PRESENCE_MAX_PER_IP:
+                    db.session.add(AppPresence(device_hash=dev_hash, ip=ip, last_seen=now))
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()  # dos latidos a la vez del mismo teléfono
+        except Exception:
+            db.session.rollback()
+        try:
+            if secrets.randbelow(50) == 0:
+                AppPresence.query.filter(AppPresence.last_seen < now - timedelta(days=1)).delete(synchronize_session=False)
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+        try:
+            online = AppPresence.query.filter(AppPresence.last_seen >= since).count()
+        except Exception:
+            db.session.rollback()
+            online = 0
+        return _no_store(jsonify({"ok": True, "online": max(int(online), 1)}))
 
     return {"challenge_for": challenge_for}
