@@ -604,6 +604,18 @@
         </div>
     </footer>
 
+    <!-- AVISO: los minijuegos viven en la app Inefable Juegos -->
+    <div id="app-modal" style="display:none;position:fixed;inset:0;z-index:60;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.85)" onclick="if(event.target===this)closeAppModal()">
+        <div style="width:100%;max-width:360px;background:#0f1013;border:1px solid #26272a;border-radius:18px;padding:24px 20px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.6)">
+            <div style="font-size:34px;line-height:1">🎮</div>
+            <h3 style="margin:10px 0 8px;font-size:17px;font-weight:900;color:#fff">Los juegos ahora están en la app</h3>
+            <p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#9ca3af">El canje de códigos, la ruleta de puntos y el sorteo diario se mudaron a <b style="color:#3ee07f">Inefable Juegos</b>, nuestra app para Android. Descárgala, entra con tu misma cuenta de la tienda y juega desde ahí. Tus puntos siguen siendo los mismos.</p>
+            <a href="/static/app/InefableJuegos.apk" style="display:block;padding:13px;border-radius:12px;background:#3ee07f;color:#06130b;font-size:14px;font-weight:800;text-decoration:none">Descargar la app (Android)</a>
+            <p style="margin:12px 0 0;font-size:11px;line-height:1.4;color:#6e6e6e">Al instalarla, tu teléfono te pedirá permitir apps de este origen: es normal, la app no está en Play Store.</p>
+            <button type="button" onclick="closeAppModal()" style="margin-top:14px;background:none;border:0;color:#9ca3af;font-size:12px;text-decoration:underline;cursor:pointer">Cerrar</button>
+        </div>
+    </div>
+
     <!-- MODAL DE LOGIN -->
     <div id="login-modal" class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm" style="display:none">
         <div class="bg-[#0f1013] border border-[#26272a] rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
@@ -1039,7 +1051,17 @@
             if (sorteoBtn) sorteoBtn.hidden = !sorteoOn;
             if (giftBtn) giftBtn.hidden = !giftEnabledGlobal;
             if (ruletaBtn) ruletaBtn.hidden = !ruletaOn;
-            if (fan) fan.style.display = (webMinigamesOn && (giftEnabledGlobal || ruletaOn || sorteoOn)) ? 'block' : 'none';
+            if (!webMinigamesOn) {
+                // Los juegos están en la app: la pestaña queda como botón que abre el aviso con el enlace.
+                if (giftBtn) giftBtn.hidden = true;
+                if (ruletaBtn) ruletaBtn.hidden = true;
+                if (sorteoBtn) sorteoBtn.hidden = true;
+                const tab = document.getElementById('fan-tab');
+                if (tab) { tab.innerText = '🎮'; tab.setAttribute('aria-label', 'Juegos: ahora en la app'); tab.title = 'Juegos'; }
+                if (fan) fan.style.display = 'block';
+                return;
+            }
+            if (fan) fan.style.display = (giftEnabledGlobal || ruletaOn || sorteoOn) ? 'block' : 'none';
         }
         window.__setGiftEnabled = function (on) { giftEnabledGlobal = !!on; syncFanVisibility(); };
 
@@ -2140,7 +2162,11 @@
         }
 
         // ============ RUEDA LATERAL (canje de regalos) ============
+        function openAppModal() { const m = document.getElementById('app-modal'); if (m) m.style.display = 'flex'; }
+        function closeAppModal() { const m = document.getElementById('app-modal'); if (m) m.style.display = 'none'; }
+
         function toggleFan() {
+            if (!webMinigamesOn) { openAppModal(); return; }
             const wrap = document.getElementById('fan-wrap');
             if (!wrap) return;
             const open = wrap.classList.toggle('open');
