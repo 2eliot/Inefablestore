@@ -3872,6 +3872,38 @@ def _pin_result_from_rev(unit, payload):
             "player_name": f"PIN: {', '.join(codes)}"}
 
 
+_REV_PROCESSING_STATUSES = {"processing", "procesando", "pending", "pendiente", "queued", "en_cola", "en cola"}
+_REV_FAILED_STATUSES = {"fallida", "fallido", "failed", "rechazado", "rechazada", "rejected"}
+
+
+def _rev_recharge_outcome(api_resp, api_data):
+    """Qué pasó de verdad con una recarga pedida a Revendedores.
+
+    `ok: true` no basta: cuando se repite un pedido (mismo external_order_id)
+    Revendedores devuelve la orden guardada con `ok: true` aunque siga
+    'procesando' (HTTP 202) o haya terminado 'fallida'. Antes eso se daba por
+    entregado y la orden quedaba 'delivered' con una recarga que luego fallaba.
+
+    Returns: (estado, datos) con estado 'completed' | 'processing' | 'failed' | ''
+    ('' = Revendedores dijo que no, sin estado reconocible) y datos = la orden
+    anidada si vino, o la respuesta misma.
+    """
+    api_data = api_data if isinstance(api_data, dict) else {}
+    nested = api_data.get("order") if isinstance(api_data.get("order"), dict) else {}
+    info = {**api_data, **{k: v for k, v in nested.items() if v not in (None, "")}} if nested else api_data
+    status = str(
+        nested.get("status") or api_data.get("purchase_status") or api_data.get("status") or ""
+    ).strip().lower()
+    http_status = int(getattr(api_resp, "status_code", 0) or 0)
+    if status in _REV_PROCESSING_STATUSES or bool(api_data.get("pending")) or http_status == 202:
+        return "processing", info
+    if status in _REV_FAILED_STATUSES:
+        return "failed", info
+    if api_data.get("ok"):
+        return "completed", info
+    return "", info
+
+
 def _automation_source_from_units(units):
     sources = {str(_unit_delivery_source(unit)) for unit in (units or [])}
     if not sources:
@@ -8145,23 +8177,27 @@ def _dispatch_minigame_reward(order_obj, prize_item_id: int, tier: int):
                     break
                 if api_data is None:
                     api_data = {"ok": False, "error": response_error or "No se pudo conectar con Revendedores"}
-                if api_data.get("ok"):
+                rev_outcome, rev_info = _rev_recharge_outcome(api_resp, api_data)
+                if rev_outcome == "completed":
                     _apply_dispatch_result_to_unit(unit, {
                         "status": "completed",
-                        "player_name": api_data.get("player_name"),
-                        "reference_no": api_data.get("reference_no"),
+                        "player_name": rev_info.get("player_name"),
+                        "reference_no": rev_info.get("reference_no"),
                         "remaining_balance": api_data.get("remaining_balance"),
                         "provider": "revendedores_api",
                     })
                 else:
-                    unit_status = str(api_data.get("purchase_status") or api_data.get("status") or "").strip().lower()
-                    unit_error = str(api_data.get("error") or api_data.get("message") or "Recarga no completada en Revendedores")
-                    mapped_status = "processing" if unit_status in {"processing", "procesando", "pending", "pendiente", "queued", "en_cola", "en cola"} else "failed"
+                    unit_error = str(rev_info.get("error") or api_data.get("message") or "Recarga no completada en Revendedores")
                     _apply_dispatch_result_to_unit(unit, {
-                        "status": mapped_status,
+                        "status": "processing" if rev_outcome == "processing" else "failed",
                         "error": unit_error,
+                        "reference_no": rev_info.get("reference_no"),
                         "provider": "revendedores_api",
                     })
+                    if rev_outcome == "processing" and use_legacy_api:
+                        # Revendedores ya la tiene en curso: no se vuelve a pedir.
+                        last_error = str(unit.get("error") or last_error)
+                        break
             if unit.get("status") == "completed":
                 break
             last_error = str(unit.get("error") or last_error)
@@ -8402,6 +8438,7 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
         for attempt in range(1, max_attempts + 1):
             unit["last_attempt_at"] = datetime.utcnow().isoformat()
             unit["attempt_count"] = int(unit.get("attempt_count") or 0) + 1
+            rev_in_progress = False
             try:
                 delivery_source = _unit_delivery_source(unit)
                 if delivery_source == "game_script_direct":
@@ -8493,29 +8530,43 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
 
                     if api_data is None:
                         api_data = {"ok": False, "error": response_error or "No se pudo conectar con Revendedores"}
-                    if api_data.get("ok"):
-                        pin_result = _pin_result_from_rev(unit, api_data)
+                    rev_outcome, rev_info = _rev_recharge_outcome(api_resp, api_data)
+                    if rev_outcome == "processing":
+                        # Revendedores la tiene en curso (también cuando repite la
+                        # respuesta de un pedido ya enviado): no se da por entregada
+                        # ni se vuelve a pedir; la auto-verificación la cierra.
+                        _apply_dispatch_result_to_unit(unit, {
+                            "status": "processing",
+                            "error": str(rev_info.get("error") or api_data.get("message") or ""),
+                            "reference_no": rev_info.get("reference_no"),
+                            "provider": "revendedores_api",
+                        })
+                        # Solo la API de órdenes (/api/v1/) se puede consultar después
+                        # con order-status; en la otra ruta se sigue reintentando.
+                        rev_in_progress = bool(use_legacy_api)
+                    elif rev_outcome == "completed":
+                        pin_result = _pin_result_from_rev(unit, rev_info)
                         if bool(unit.get("direct_to_pin")) and not pin_result:
                             # Gift card cobrada sin código en la respuesta: no se da por
                             # entregada; la auto-verificación lo recoge de order-status.
                             _apply_dispatch_result_to_unit(unit, {
                                 "status": "processing",
-                                "reference_no": api_data.get("reference_no"),
+                                "reference_no": rev_info.get("reference_no"),
                                 "remaining_balance": api_data.get("remaining_balance"),
                                 "provider": "revendedores_api",
                             })
                         else:
                             _apply_dispatch_result_to_unit(unit, {
                                 "status": "completed",
-                                "player_name": api_data.get("player_name"),
-                                "reference_no": api_data.get("reference_no"),
+                                "player_name": rev_info.get("player_name"),
+                                "reference_no": rev_info.get("reference_no"),
                                 "remaining_balance": api_data.get("remaining_balance"),
                                 "provider": "revendedores_api",
                                 **pin_result,
                             })
                     else:
                         unit_status = str(api_data.get("purchase_status") or api_data.get("status") or "").strip().lower()
-                        unit_error = str(api_data.get("error") or api_data.get("message") or "Recarga no completada en Revendedores")
+                        unit_error = str(rev_info.get("error") or api_data.get("message") or "Recarga no completada en Revendedores")
                         if _revendedores_missing_zone_error(unit_error) and not order_zone:
                             unit_error = (
                                 "El mapeo automático apunta a un paquete remoto que requiere Zone ID / input2. Revisa el mapeo de Revendedores de este item."
@@ -8551,7 +8602,7 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
                 unit["error"] = str(exc)
                 last_error = unit["error"]
 
-            if unit.get("status") == "completed":
+            if unit.get("status") == "completed" or rev_in_progress:
                 break
             if attempt < max_attempts:
                 time.sleep(retry_delay_seconds)
