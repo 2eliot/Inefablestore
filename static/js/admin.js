@@ -3690,10 +3690,15 @@ window.refreshGallery = refreshGallery;
       const approveLabel = isAutoMapped
         ? `${completedAutoUnits > 0 ? 'Continuar' : 'Procesar'} ${autoActionUnits} recarga${autoActionUnits === 1 ? '' : 's'}`
         : 'Aprobar';
-      const approveDisabled = o.status !== 'pending' || (isAutoMapped && processingAutoUnits > 0 && retryableAutoUnits === 0);
+      // Aprobada pero con la recarga automática fallida (p.ej. «Saldo insuficiente» en
+      // Revendedores): se marca en rojo y se deja reenviar desde aquí.
+      const rechargeFailed = !!o.recharge_failed && o.status === 'approved';
+      const approveDisabled = rechargeFailed
+        ? !(retryableAutoUnits > 0 && processingAutoUnits === 0)
+        : (o.status !== 'pending' || (isAutoMapped && processingAutoUnits > 0 && retryableAutoUnits === 0));
       const rejectDisabled = o.status !== 'pending' || (isAutoMapped && processingAutoUnits > 0);
       const autoSummaryText = isAutoMapped
-        ? `Auto: ${completedAutoUnits}/${totalAutoUnits} completadas${processingAutoUnits ? ` · ${processingAutoUnits} verificando` : ''}${retryableAutoUnits ? ` · ${retryableAutoUnits} por reenviar` : ''}`
+        ? `Auto: ${completedAutoUnits}/${totalAutoUnits} completadas${processingAutoUnits ? ` · ${processingAutoUnits} verificando` : ''}${retryableAutoUnits ? ` · ${retryableAutoUnits} por reenviar` : ''}${rechargeFailed && o.recharge_error ? ` · ⚠ ${String(o.recharge_error).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))}` : ''}`
         : '';
       const pabiloEligible = (typeof pabiloEligibility.eligible === 'boolean')
         ? !!pabiloEligibility.eligible
@@ -3740,8 +3745,8 @@ window.refreshGallery = refreshGallery;
         : ((qtyTotal > 1 ? `${qtyTotal}x ` : '') + (fixMb(o.item_title) || ''));
       const amountDisp = formatOrderAmount(o.amount, o.currency);
       const affiliateTag = o.affiliate_code ? ` <span class="aff-code">(${fixMb(o.affiliate_code)})</span>` : '';
-      const statusIcon = o.status === 'approved' ? 'Aprobado' : o.status === 'rejected' ? 'Rechazado' : o.status === 'delivered' ? 'Entregado' : 'Pendiente';
-      const statusClass = (o.status === 'approved' || o.status === 'delivered') ? 'ok' : o.status === 'rejected' ? 'rej' : 'pend';
+      const statusIcon = rechargeFailed ? 'Recarga fallida' : o.status === 'approved' ? 'Aprobado' : o.status === 'rejected' ? 'Rechazado' : o.status === 'delivered' ? 'Entregado' : 'Pendiente';
+      const statusClass = rechargeFailed ? 'rej' : (o.status === 'approved' || o.status === 'delivered') ? 'ok' : o.status === 'rejected' ? 'rej' : 'pend';
       const playerId = fixMb(o.customer_id || '-');
       const txRef = fixMb(o.reference || '-');
       const gameName = fixMb(o.package_name || '');

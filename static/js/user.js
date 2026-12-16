@@ -220,7 +220,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const row = document.createElement('div');
       const statusMeta = o.underpaid
         ? { label: 'Pago incompleto', color: '#f0a52a', border: '#f0a52a' }
-        : orderStatusMeta(o.status);
+        : (o.recharge_failed && String(o.status || '').toLowerCase() === 'approved')
+          ? { label: 'Recarga pendiente', color: '#ef4444', border: 'rgba(239,68,68,0.25)' }
+          : orderStatusMeta(o.status);
       row.className = 'order-mini';
       row.style.border = `${o.underpaid ? 2 : 1}px solid ${statusMeta.border}`;
       row.style.borderRadius = '10px';

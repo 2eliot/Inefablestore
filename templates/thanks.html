@@ -402,6 +402,14 @@
         stamp: 'EN REVISIÓN', head: 'VERIFICACIÓN MANUAL',
         primary: 'ESCRIBIR A SOPORTE', href: ''
       },
+      // Pago confirmado pero la recarga automática falló (p.ej. sin saldo en el proveedor)
+      stalled: {
+        tone: '#ff5d5d', bg: '#1c0b0b', border: '#3d1919', glyph: '!',
+        title: 'Recarga pendiente',
+        sub: 'Tu pago fue confirmado, pero la recarga no se pudo completar todavía. Soporte la completará en breve.',
+        stamp: 'PENDIENTE', head: 'RECARGA EN ESPERA',
+        primary: 'ESCRIBIR A SOPORTE', href: ''
+      },
       failed: {
         tone: '#ff5d5d', bg: '#1c0b0b', border: '#3d1919', glyph: '✕',
         title: 'Recarga fallida',
@@ -411,6 +419,7 @@
       }
     };
     OUTCOMES.review.href = waUrl;
+    OUTCOMES.stalled.href = waUrl;
     OUTCOMES.failed.href = retryUrl;
 
     function startScanLines() {
@@ -433,6 +442,7 @@
       var status = String((payload && payload.status) || '').toLowerCase();
       if (status === 'rejected') return 'failed';
       if ((payload && payload.completed) || status === 'delivered') return 'success';
+      if (payload && payload.recharge_failed) return 'stalled';
       return 'review';
     }
 
@@ -483,7 +493,7 @@
 
       // Mensaje de error del proveedor (ej. ID de jugador inválido) en revisión/éxito
       if (errEl) {
-        var errText = (key !== 'failed' && payload) ? String(payload.error_message || '') : '';
+        var errText = (key !== 'failed' && key !== 'stalled' && payload) ? String(payload.error_message || '') : '';
         errEl.textContent = errText;
         errEl.style.display = errText ? 'block' : 'none';
       }
@@ -512,7 +522,7 @@
           primaryBtn.style.borderColor = o.tone;
           primaryBtn.style.background = o.bg;
           primaryBtn.style.color = o.tone;
-          if (key === 'review') primaryBtn.setAttribute('target', '_blank');
+          if (key === 'review' || key === 'stalled') primaryBtn.setAttribute('target', '_blank');
           else primaryBtn.removeAttribute('target');
         }
       }
@@ -619,7 +629,7 @@
         applyOutcome(key, payload);
       } else if (currentOutcome && payload) {
         // Refrescar mensajes de error dentro del mismo estado
-        if (errEl && currentOutcome !== 'failed') {
+        if (errEl && currentOutcome !== 'failed' && currentOutcome !== 'stalled') {
           var errText = String(payload.error_message || '');
           errEl.textContent = errText;
           errEl.style.display = errText ? 'block' : 'none';

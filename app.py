@@ -7299,6 +7299,39 @@ def _order_invalid_player_id_message(auto_state) -> str:
     return ""
 
 
+RECHARGE_FAILED_USER_MESSAGE = (
+    "Tu pago fue confirmado, pero la recarga no se pudo completar todavía. "
+    "Soporte la completará en breve; si tarda, escríbenos por WhatsApp."
+)
+
+
+def _order_recharge_failure(order_obj, auto_state=None) -> dict:
+    """Orden aprobada cuya recarga automática falló (p.ej. «Saldo insuficiente» en
+    Revendedores) y ya no está en curso. La orden sigue 'approved' (pago bueno),
+    pero no se debe mostrar como aprobada/procesando: el admin tiene que
+    reenviarla. Devuelve {} si no aplica, o {"recharge_failed": True,
+    "recharge_error": <error del proveedor>} (el error es solo para el admin)."""
+    try:
+        if (order_obj.status or "").lower() != "approved":
+            return {}
+        state = auto_state if isinstance(auto_state, dict) else _load_order_automation_state(order_obj)
+        units = _build_order_auto_recharge_units(order_obj, state)
+        summary = _summarize_order_auto_recharges(units)
+        total = int(summary.get("total_units") or 0)
+        if (total <= 0 or int(summary.get("processing_units") or 0) > 0
+                or int(summary.get("completed_units") or 0) >= total
+                or int(summary.get("failed_units") or 0) <= 0):
+            return {}
+        error = next(
+            (str(u.get("error") or "") for u in units
+             if (u.get("status") or "") in ("failed", "not_found") and u.get("error")),
+            "",
+        ) or str((state or {}).get("error") or "") or "Recarga no completada"
+        return {"recharge_failed": True, "recharge_error": error}
+    except Exception:
+        return {}
+
+
 THANKS_SESSION_ORDERS_KEY = "thanks_orders"
 
 
@@ -7547,6 +7580,13 @@ def _thanks_progress_payload(order_obj):
     elif is_ubii_flow:
         current_message = "Esperando confirmación de pago por Ubii"
 
+    # Recarga fallida (p.ej. sin saldo en el proveedor): no decir «procesando».
+    recharge_failed_message = ""
+    if not (rejected_message or recharge_done or manual_codes_delivered or invalid_id_message):
+        if _order_recharge_failure(order_obj, auto_state).get("recharge_failed"):
+            recharge_failed_message = RECHARGE_FAILED_USER_MESSAGE
+            current_message = recharge_failed_message
+
     return {
         "ok": True,
         "visible": True,
@@ -7569,7 +7609,8 @@ def _thanks_progress_payload(order_obj):
         "pins": delivered_pins,
         "completed": bool(recharge_done or manual_codes_delivered),
         "current_message": current_message,
-        "error_message": (rejected_message or ("" if (recharge_done or manual_codes_delivered) else invalid_id_message)),
+        "error_message": (rejected_message or ("" if (recharge_done or manual_codes_delivered) else (invalid_id_message or recharge_failed_message))),
+        "recharge_failed": bool(recharge_failed_message),
         "player_display": order_meta.get("player_display") or "",
         "package_display": order_meta.get("package_display") or "",
     }
@@ -15162,7 +15203,10 @@ def admin_orders_list():
             payment_state = _pabilo_get_payment_state(x)
             pabilo_request = _pabilo_request_info(x)
             pabilo_eligibility = _pabilo_eligibility_info(x)
+            recharge_failure = _order_recharge_failure(x)
             out.append({
+                "recharge_failed": bool(recharge_failure.get("recharge_failed")),
+                "recharge_error": str(recharge_failure.get("recharge_error") or ""),
                 "id": x.id,
                 "created_at": x.created_at.isoformat() if x.created_at else "",
                 "status": x.status,
@@ -15397,8 +15441,11 @@ def orders_my():
                                       "remaining": float(_order_partial_summary(x, x_state)["remaining"])}
         except Exception:
             underpaid_info = {}
+        # Al cliente solo se le dice que la recarga quedó pendiente (sin el error interno)
+        recharge_failed = bool(_order_recharge_failure(x).get("recharge_failed"))
         out.append({
             **underpaid_info,
+            "recharge_failed": recharge_failed,
             "id": x.id,
             "created_at": (x.created_at.isoformat() if hasattr(x.created_at, 'isoformat') else str(x.created_at)),
             "status": x.status,
