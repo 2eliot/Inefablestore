@@ -288,8 +288,12 @@ def init_level_pass(app, db, g):
         if row.status != "running":
             # Entrega repetida o fuera de tiempo: lo guardado no se pisa.
             return jsonify({"ok": True, "summary": "consulta ya cerrada"})
-        if data.get("ok") and isinstance(data.get("text"), str):
-            levels = parse_levels(data["text"])
+        levels = parse_levels(data.get("text")) if isinstance(data.get("text"), str) else []
+        # «Sin pases» solo vale si la página llegó a mostrar ese ID. Si no aparece
+        # (p. ej. una ventana antibots tapó la página y no se entró a la cuenta),
+        # es una consulta fallida: así el cliente puede volver a buscar.
+        id_seen = isinstance(data.get("text"), str) and row.player_id in data["text"]
+        if data.get("ok") and isinstance(data.get("text"), str) and (levels or id_seen):
             row.status, row.error = "done", ""
             row.levels = row.found_levels = _csv(levels)
             row.checked_at = datetime.utcnow()
