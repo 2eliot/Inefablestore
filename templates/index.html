@@ -1069,13 +1069,12 @@
             if (giftBtn) giftBtn.hidden = !giftEnabledGlobal;
             if (ruletaBtn) ruletaBtn.hidden = !ruletaOn;
             if (!webMinigamesOn) {
-                // Los juegos están en la app: la pestaña queda como botón que abre el aviso con el enlace.
+                // Los minijuegos están en la app Inefablestore; la app aparte «Inefable Juegos»
+                // se desactivó el 2026-12-17, así que ya no se ofrece su descarga.
                 if (giftBtn) giftBtn.hidden = true;
                 if (ruletaBtn) ruletaBtn.hidden = true;
                 if (sorteoBtn) sorteoBtn.hidden = true;
-                const tab = document.getElementById('fan-tab');
-                if (tab) { tab.innerText = '🎮'; tab.setAttribute('aria-label', 'Juegos: ahora en la app'); tab.title = 'Juegos'; }
-                if (fan) fan.style.display = 'block';
+                if (fan) fan.style.display = 'none';
                 return;
             }
             if (fan) fan.style.display = (giftEnabledGlobal || ruletaOn || sorteoOn) ? 'block' : 'none';

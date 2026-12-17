@@ -119,8 +119,19 @@ def init_app_login(app, db, store):
         user_row = _session_customer() if valid else None
         other_role = bool(valid and not user_row and (session.get("user") or {}).get("role"))
         # ?app=tienda → app «Inefablestore» (compras); sin parámetro → «Inefable Juegos».
-        scheme, app_name = APP_TARGETS.get((request.args.get("app") or "").strip().lower(),
-                                           APP_TARGETS[""])
+        app_key = (request.args.get("app") or "").strip().lower()
+        if app_key != "tienda":
+            # «Inefable Juegos» se desactivó el 2026-12-17 (sus juegos están en la app Inefablestore).
+            return _no_store(app.make_response((
+                "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>App no disponible</title><body style='margin:0;background:#050609;color:#eaeaea;"
+                "font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px'>"
+                "<div style='max-width:360px;text-align:center'><h2 style='margin:0 0 10px'>Esta app ya no está disponible</h2>"
+                "<p style='color:#9ca3af;line-height:1.5'>«Inefable Juegos» dejó de funcionar. Los minijuegos ahora están en "
+                "la app <b style='color:#3ee07f'>Inefablestore</b>, que llegará pronto a Google Play.</p>"
+                "<a href='https://inefablestor.com/' style='display:inline-block;margin-top:10px;padding:12px 18px;border-radius:12px;"
+                "background:#3ee07f;color:#06130b;font-weight:800;text-decoration:none'>Ir a la tienda</a></div></body>", 410)))
+        scheme, app_name = APP_TARGETS.get(app_key, APP_TARGETS[""])
         back_url = ""
         if user_row:
             code = _serializer().dumps({"u": int(user_row.id), "c": challenge})
