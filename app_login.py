@@ -356,6 +356,14 @@ def init_app_login(app, db, store):
     def privacy_page():
         return render_template("privacidad.html")
 
+    @app.route("/terminos", methods=["GET"])
+    def store_terms_page():
+        return render_template("terminos.html")
+
+    @app.route("/cookies", methods=["GET"])
+    def cookies_page():
+        return render_template("cookies.html")
+
     @app.route("/bases", methods=["GET"])
     def minigames_rules_page():
         """Bases de los minijuegos y sorteos (gratuitos, premios de regalo)."""
