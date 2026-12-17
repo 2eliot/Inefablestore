@@ -646,8 +646,30 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     // Group items: specials first
     const specials = (items || []).filter(it => (it.sticker || '').toLowerCase() === 'special');
-    const normals = (items || []).filter(it => (it.sticker || '').toLowerCase() !== 'special');
+    const normalsAll = (items || []).filter(it => (it.sticker || '').toLowerCase() !== 'special');
+    // Como en la app: primero los paquetes de cantidad (diamantes, robux…) y luego
+    // los pases/tarjetas, que van a lo ancho para que el nombre no se corte.
+    const numericQty = (it) => {
+      const t = String((it && it.title) || '').trim();
+      return /^\d+$/.test(t) ? Number(t) : null;
+    };
+    const isPass = (it) => numericQty(it) === null;
+    const normals = normalsAll.filter(it => !isPass(it)).concat(normalsAll.filter(isPass));
     const ordered = specials.concat(normals);
+    const hasNumeric = ordered.some(it => !isPass(it));
+    // «Mejor valor»: el que da más cantidad por dólar (solo si hay al menos 3 y no empatan casi todos)
+    let bestId = null;
+    try {
+      const vals = ordered.filter(it => numericQty(it) !== null && Number(it.price) > 0)
+        .map(it => ({ id: it.id, v: numericQty(it) / Number(it.price) }));
+      if (vals.length >= 3) {
+        const mx = Math.max.apply(null, vals.map(x => x.v));
+        if (vals.filter(x => x.v >= mx * 0.999).length <= Math.floor(vals.length / 2)) {
+          bestId = vals.find(x => x.v === mx).id;
+        }
+      }
+    } catch (_) { bestId = null; }
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const mobilePreviewLimit = getMobilePreviewLimit(ordered, specials);
     const visible = isMobile ? (showingAll ? ordered : ordered.slice(0, mobilePreviewLimit)) : ordered;
 
@@ -727,27 +749,43 @@ document.addEventListener('DOMContentLoaded', () => {
         sep.style.gridColumn = '1 / -1';
         grid.appendChild(sep);
       }
+      // Título «Pases y tarjetas» antes del primer pase cuando también hay paquetes de cantidad
+      if (hasNumeric && isPass(it) && normals.indexOf(it) !== -1 && visible.filter(isPass).filter(x => normals.indexOf(x) !== -1)[0] === it) {
+        const h = document.createElement('div');
+        h.className = 'item-row-heading';
+        h.textContent = 'Pases y tarjetas';
+        grid.appendChild(h);
+      }
+      // Fila al estilo de la app: ícono pequeño, texto al lado, precio y una línea abajo (sin cajón)
       const b = document.createElement('button');
-      b.className = 'item-pill';
+      b.type = 'button';
+      b.className = 'item-pill item-row' + (isPass(it) ? ' item-row--wide' : '');
       const subtitle = String(it.subtitle || '').trim();
       if (!subtitle) b.classList.add('no-subtitle');
-      // Do NOT show price in the package selector; only title. Optionally show icon (forced size).
-      const isPhone = window.matchMedia('(max-width: 700px)').matches;
-      const iconSize = isPhone ? 30 : 50;
       const iconHtml = (it.icon_path && it.icon_path.trim())
-        ? `<img class=\"item-icon\" src=\"${it.icon_path}\" alt=\"\" style=\"width:${iconSize}px;height:${iconSize}px;object-fit:contain;display:inline-block;\" />`
-        : '';
-      const subtitleHtml = subtitle ? `<div class=\"item-pill-subtitle\">${subtitle}</div>` : '';
-      const promoTag = it.no_discount ? '<span class="promo-badge">Promo</span>' : '';
+        ? `<img class="item-icon" src="${esc(it.icon_path)}" alt="" loading="lazy" />`
+        : (isPass(it)
+          ? '<svg class="ir-svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#00ff88" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M14 5v14" stroke-dasharray="2 2.2"/></svg>'
+          : '<svg class="ir-svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#7dd3fc" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M9 3l3 18M15 3l-3 18"/></svg>');
+      const unit = currentUnitValue(it);
+      const priceTxt = (currency === 'BSD' && !(rate > 0)) ? '' : formatPrice(unit);
+      const sticker = String(it.sticker || '').trim();
+      const tags = [];
+      if (it.no_discount) tags.push('<span class="ir-tag">Promo</span>');
+      if (sticker && sticker.toLowerCase() !== 'special') tags.push(`<span class="ir-tag">${esc(sticker)}</span>`);
+      if (bestId !== null && it.id === bestId) tags.push('<span class="ir-tag ir-best">★ Mejor valor</span>');
+      const titleHtml = isPass(it)
+        ? `<span class="ir-title">${esc(it.title || '')}</span>${subtitle ? `<span class="ir-sub">${esc(subtitle)}</span>` : ''}`
+        : `<span class="ir-title">${esc(it.title || '')}${subtitle ? ` <span class="ir-bonus">+${esc(subtitle.replace(/^\+/, ''))}</span>` : ''}</span>`;
       b.innerHTML = `
-  ${promoTag}
-  <div class="item-pill-body">
-    <div class="item-pill-head">
-      <div class="item-pill-title">${it.title || ''}</div>
-      ${iconHtml}
-    </div>
-    ${subtitleHtml}
-  </div>
+  <span class="ir-icon">${iconHtml}</span>
+  <span class="ir-text">
+    ${titleHtml}
+    ${isPass(it) ? '' : `<span class="ir-price">${priceTxt}</span>`}
+    ${tags.length ? `<span class="ir-tags">${tags.join('')}</span>` : ''}
+  </span>
+  ${isPass(it) ? `<span class="ir-price ir-price--side">${priceTxt}</span>` : ''}
+  <span class="ir-check" aria-hidden="true">✓</span>
 `;
       b.addEventListener('click', () => {
         selBox.hidden = false;

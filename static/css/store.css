@@ -1944,3 +1944,38 @@ body.details-checkout-page {
   color: #fde68a;
   font-size: 12.5px;
 }
+
+/* ===== Selector de paquetes al estilo de la app (filas sin cajón, línea abajo) ===== */
+.checkout-exact .items-grid { column-gap: 18px; row-gap: 0; }
+.checkout-exact .item-row-heading { grid-column: 1 / -1; color: #9aa3a0; font-weight: 800; font-size: 0.95rem; padding: 14px 2px 2px; }
+.checkout-exact .item-pill.item-row {
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px;
+  min-height: 0; padding: 11px 4px; text-align: left;
+  background: transparent; border: none; border-bottom: 1px solid #2a2a2a; border-radius: 0;
+  box-shadow: none; transform: none; color: #ededed;
+  transition: border-color .22s ease, color .22s ease;
+}
+.checkout-exact .item-pill.item-row:hover { background: transparent; transform: none; border-bottom-color: rgba(0,255,136,0.45); }
+.checkout-exact .item-pill.item-row:focus-visible { outline: 2px solid rgba(0,255,136,0.5); outline-offset: 2px; }
+.checkout-exact .item-pill.item-row.active { background: transparent; transform: none; border-bottom: 2px solid #00ff88; padding-bottom: 10px; }
+.checkout-exact .item-pill.item-row--wide { grid-column: 1 / -1; }
+.checkout-exact .item-row .ir-icon { flex: 0 0 34px; width: 34px; height: 34px; display: grid; place-items: center; }
+.checkout-exact .item-pill.item-row .item-icon { width: 34px !important; height: 34px !important; object-fit: contain; display: block; }
+.checkout-exact .item-row .ir-emoji { font-size: 22px; line-height: 1; }
+.checkout-exact .item-row .ir-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.checkout-exact .item-row .ir-title { font-weight: 800; font-size: 1rem; line-height: 1.2; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .22s ease; }
+.checkout-exact .item-row--wide .ir-title { white-space: normal; font-size: 0.95rem; }
+.checkout-exact .item-row .ir-bonus { color: #00ff88; font-weight: 700; font-size: 0.82rem; }
+.checkout-exact .item-row .ir-sub { color: #9aa3a0; font-size: 0.78rem; font-weight: 600; }
+.checkout-exact .item-row .ir-price { color: #9aa3a0; font-weight: 700; font-size: 0.88rem; white-space: nowrap; transition: color .22s ease; }
+.checkout-exact .item-row .ir-price--side { color: #cfcfcf; font-size: 0.95rem; flex: 0 0 auto; }
+.checkout-exact .item-row .ir-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.checkout-exact .item-row .ir-tag { color: #00ff88; font-size: 0.66rem; font-weight: 800; }
+.checkout-exact .item-row .ir-best { color: #ffc857; }
+.checkout-exact .item-row .ir-check { flex: 0 0 auto; color: #00ff88; font-weight: 900; opacity: 0; transform: scale(.6); transition: opacity .2s ease, transform .2s ease; }
+.checkout-exact .item-row.active .ir-title,
+.checkout-exact .item-row.active .ir-price { color: #00ff88; }
+.checkout-exact .item-row.active .ir-check { opacity: 1; transform: scale(1); }
+@media (max-width: 359px) {
+  .checkout-exact .items-grid { grid-template-columns: 1fr; }
+}
