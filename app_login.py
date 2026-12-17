@@ -30,6 +30,11 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy.exc import IntegrityError
 
 APP_SCHEME = "inefablejuegos"
+# Apps que pueden usar este puente: valor de ?app= → (esquema de vuelta, nombre visible).
+APP_TARGETS = {
+    "": (APP_SCHEME, "Inefable Juegos"),
+    "tienda": ("inefablestore", "Inefablestore"),
+}
 CODE_MAX_AGE_SECONDS = 180
 TOKEN_DAYS = 30
 MAX_TOKENS_PER_USER = 5
@@ -112,13 +117,16 @@ def init_app_login(app, db, store):
         valid = bool(_CHALLENGE_RE.match(challenge) and _STATE_RE.match(state))
         user_row = _session_customer() if valid else None
         other_role = bool(valid and not user_row and (session.get("user") or {}).get("role"))
+        # ?app=tienda → app «Inefablestore» (compras); sin parámetro → «Inefable Juegos».
+        scheme, app_name = APP_TARGETS.get((request.args.get("app") or "").strip().lower(),
+                                           APP_TARGETS[""])
         back_url = ""
         if user_row:
             code = _serializer().dumps({"u": int(user_row.id), "c": challenge})
-            back_url = f"{APP_SCHEME}://auth?code={code}&state={state}"
+            back_url = f"{scheme}://auth?code={code}&state={state}"
         resp = app.make_response(render_template(
             "app_entrar.html", valid=valid, user_row=user_row, back_url=back_url,
-            other_role=other_role,
+            other_role=other_role, app_name=app_name,
         ))
         return _no_store(resp)
 
