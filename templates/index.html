@@ -211,25 +211,36 @@
         #discount-status{font-size:11px;text-align:center}
         #discount-status.ok{color:#3ee07f}
         #discount-status.err{color:#ff5d5d}
-        #packages-container{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-        .st-pack{cursor:pointer;border-radius:10px;padding:9px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;background:linear-gradient(180deg,#16181b 0%,#101113 100%);border:1px solid #24272b;box-shadow:inset 0 1px 0 rgba(255,255,255,.04);transition:border-color .2s,background .2s,box-shadow .2s;min-width:0}
-        .st-pack:hover{border-color:#33373c}
-        .st-pack.on{background:linear-gradient(180deg,#141a17 0%,#0e1110 100%);border-color:#3ee07f;box-shadow:0 0 0 1px rgba(62,224,127,.18),0 0 18px rgba(62,224,127,.10)}
-        .st-pack-line{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;max-width:100%}
-        .st-pack-amount{font-family:'Outfit';font-size:24px;line-height:1;font-weight:700;color:#f4f3ee;white-space:nowrap;flex:none}
-        .st-pack-badge{font-family:'Outfit';font-size:14px;font-weight:600;line-height:1.1;color:#a3a3a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-        .st-pack.on .st-pack-badge{color:#3ee07f}
-        .st-pack-pts{font-size:11px;font-weight:600;color:#facc15;letter-spacing:.04em;white-space:nowrap}
-        .st-pack-gem{width:32px;height:32px;flex:none;background:repeating-linear-gradient(135deg,#23262a 0 4px,#1a1c1f 4px 8px);clip-path:polygon(50% 0,100% 38%,50% 100%,0 38%);opacity:.7}
+        /* Paquetes al estilo de la app: filas sin cajón, ícono pequeño, texto al lado y línea abajo */
+        #packages-container{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:18px;row-gap:0}
+        .st-pack{cursor:pointer;display:flex;flex-direction:row;align-items:center;gap:10px;padding:11px 4px;min-width:0;background:transparent;border:none;border-bottom:1px solid #2a2a2a;border-radius:0;transition:border-color .22s,color .22s}
+        .st-pack:hover{border-bottom-color:rgba(62,224,127,.45)}
+        .st-pack.on{border-bottom:2px solid #3ee07f;padding-bottom:10px}
+        .st-pack.wide{grid-column:1/-1}
+        .st-pack-ic{flex:0 0 34px;width:34px;height:34px;display:grid;place-items:center}
+        .st-pack-icon{width:34px;height:34px;flex:none;object-fit:contain}
+        .st-pack-gem{width:26px;height:26px;flex:none;background:repeating-linear-gradient(135deg,#2c3035 0 4px,#1e2024 4px 8px);clip-path:polygon(50% 0,100% 38%,50% 100%,0 38%);opacity:.8}
         .st-pack.on .st-pack-gem{opacity:1}
-        .st-pack-icon{width:32px;height:32px;flex:none;object-fit:contain}
+        .st-pack-body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+        .st-pack-line{display:flex;align-items:baseline;gap:5px;min-width:0}
+        .st-pack-amount{font-family:'Outfit';font-size:17px;line-height:1.15;font-weight:700;color:#ededed;white-space:nowrap;transition:color .22s}
+        .st-pack.wide .st-pack-amount{white-space:normal;font-size:15px}
+        .st-pack-badge{font-family:'Outfit';font-size:13px;font-weight:600;line-height:1.1;color:#3ee07f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+        .st-pack.wide .st-pack-badge{color:#8a8a8a;font-weight:500}
+        .st-pack-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+        .st-pack-price{font-size:13px;font-weight:600;color:#9a9a9a;white-space:nowrap;transition:color .22s}
+        .st-pack-price.side{flex:none;font-size:14px;color:#cfcfcf}
+        .st-pack-pts{font-size:10.5px;font-weight:600;color:#facc15;letter-spacing:.03em;white-space:nowrap}
+        .st-pack-check{flex:none;color:#3ee07f;font-weight:800;opacity:0;transform:scale(.6);transition:opacity .2s,transform .2s}
+        .st-pack.on .st-pack-amount,.st-pack.on .st-pack-price{color:#3ee07f}
+        .st-pack.on .st-pack-check{opacity:1;transform:scale(1)}
         @media (max-width:859px){
-          #packages-container{grid-template-columns:repeat(2,minmax(0,1fr))}
-          .st-pack{padding:8px 8px}
-          .st-pack-line{gap:6px}
-          .st-pack-amount{font-size:20px}
+          #packages-container{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
+          .st-pack-amount{font-size:16px}
           .st-pack-badge{font-size:12px}
-          .st-pack-icon,.st-pack-gem{width:26px;height:26px}
+        }
+        @media (max-width:359px){
+          #packages-container{grid-template-columns:1fr}
         }
 
         /* CTA inline (solo móvil) */
@@ -1556,7 +1567,35 @@
                     updatePurchaseSummary();
                 };
 
-                // Cantidad, bono e ícono en una misma línea; los puntos debajo
+                // Fila al estilo de la app: ícono pequeño a la izquierda, texto al lado,
+                // precio debajo y una línea abajo (sin cajón). Los pases van a lo ancho.
+                const isPass = !/^\d+$/.test(String(item.title || '').trim());
+                if (isPass) card.classList.add('wide');
+
+                // Icono del item: imagen del admin si existe, si no la gema
+                const iconBox = document.createElement('div');
+                iconBox.className = 'st-pack-ic';
+                if (item.icon_path && item.icon_path.trim() !== '') {
+                    const icon = document.createElement('img');
+                    icon.className = 'st-pack-icon';
+                    icon.src = item.icon_path;
+                    icon.alt = '';
+                    icon.loading = 'lazy';
+                    icon.onerror = function() {
+                        const gem = document.createElement('div');
+                        gem.className = 'st-pack-gem';
+                        this.replaceWith(gem);
+                    };
+                    iconBox.appendChild(icon);
+                } else {
+                    const gem = document.createElement('div');
+                    gem.className = 'st-pack-gem';
+                    iconBox.appendChild(gem);
+                }
+                card.appendChild(iconBox);
+
+                const body = document.createElement('div');
+                body.className = 'st-pack-body';
                 const line = document.createElement('div');
                 line.className = 'st-pack-line';
                 const amount = document.createElement('div');
@@ -1572,34 +1611,38 @@
                     badge.innerText = extraText;
                     line.appendChild(badge);
                 }
+                body.appendChild(line);
 
-                // Icono del item: imagen del admin si existe, si no la gema
-                if (item.icon_path && item.icon_path.trim() !== '') {
-                    const icon = document.createElement('img');
-                    icon.className = 'st-pack-icon';
-                    icon.src = item.icon_path;
-                    icon.alt = '';
-                    icon.onerror = function() {
-                        const gem = document.createElement('div');
-                        gem.className = 'st-pack-gem';
-                        this.replaceWith(gem);
-                    };
-                    line.appendChild(icon);
-                } else {
-                    const gem = document.createElement('div');
-                    gem.className = 'st-pack-gem';
-                    line.appendChild(gem);
-                }
-                card.appendChild(line);
+                // Precio del paquete (en Bs con el recargo del Pago Móvil, igual que el total)
+                const usd = parseFloat(item.price || 0);
+                const priceTxt = usd > 0 ? (exchangeRateBs > 0 ? fmtBs(bsFinal(usd)) : '$' + usd.toFixed(2)) : '';
+                const priceEl = document.createElement('div');
+                priceEl.className = 'st-pack-price';
+                priceEl.innerText = priceTxt;
 
                 // Puntos que gana el comprador con este paquete (editable en el admin)
                 const pts = parseInt(item.points_reward || 0, 10);
-                if (pts > 0) {
-                    const ptsEl = document.createElement('div');
-                    ptsEl.className = 'st-pack-pts';
-                    ptsEl.innerText = '⚡ +' + pts + ' pts';
-                    card.appendChild(ptsEl);
+                const ptsEl = document.createElement('div');
+                ptsEl.className = 'st-pack-pts';
+                if (pts > 0) ptsEl.innerText = '⚡ +' + pts + ' pts';
+
+                if (isPass) {
+                    if (pts > 0) body.appendChild(ptsEl);
+                    card.appendChild(body);
+                    priceEl.classList.add('side');
+                    card.appendChild(priceEl);
+                } else {
+                    const meta = document.createElement('div');
+                    meta.className = 'st-pack-meta';
+                    meta.appendChild(priceEl);
+                    if (pts > 0) meta.appendChild(ptsEl);
+                    body.appendChild(meta);
+                    card.appendChild(body);
                 }
+                const check = document.createElement('div');
+                check.className = 'st-pack-check';
+                check.innerText = '✓';
+                card.appendChild(check);
 
                 container.appendChild(card);
             });
