@@ -494,6 +494,8 @@
                         <div id="levelpass-spinner" style="width:46px;height:46px;margin:0 auto 14px;border-radius:50%;border:4px solid #24272b;border-top-color:#3ee07f;animation:lp-spin .9s linear infinite"></div>
                         <div id="levelpass-modal-title" style="font-size:15px;font-weight:700;color:#f4f3ee;margin-bottom:6px">Buscando tus pases de nivel</div>
                         <div id="levelpass-modal-text" style="font-size:12px;line-height:1.45;color:#a3a3a3"></div>
+                        <button type="button" id="levelpass-modal-go" class="st-verify-btn" style="display:none;margin-top:16px;width:100%;padding:10px 16px">VERIFICAR AHORA</button>
+                        <button type="button" id="levelpass-modal-cancel" style="display:none;margin-top:10px;width:100%;padding:8px 16px;background:transparent;border:none;color:#8a8a8a;font-size:12px;cursor:pointer" onclick="levelPassCloseModal()">Ahora no</button>
                         <button type="button" id="levelpass-modal-close" class="st-verify-btn" style="display:none;margin-top:16px;width:100%;padding:10px 16px" onclick="levelPassCloseModal()">ENTENDIDO</button>
                     </div>
                 </div>
@@ -1201,6 +1203,48 @@
                 && levelPass.levels.indexOf(item.level_pass) !== -1;
         }
 
+        // ¿Ya se revisaron los pases de este ID? Antes de eso los pases se ven normales.
+        function levelPassChecked() {
+            return levelPass.status === 'done' && levelPass.pid === levelPassPlayerId();
+        }
+
+        // Pase que el cliente tocó antes de verificar: se elige solo si resulta disponible.
+        let levelPassWanted = null;
+
+        // Al tocar un pase sin verificar: ventana para revisar qué pases tiene el ID.
+        function levelPassAsk(item) {
+            levelPassWanted = item.id;
+            if (levelPass.status === 'pending' && levelPass.pid === levelPassPlayerId()) {
+                levelPassShowModal();
+                return;
+            }
+            levelPassModalOpen = true;
+            const modal = document.getElementById('levelpass-modal');
+            if (modal) modal.style.display = 'flex';
+            const needId = hasVerification ? !isIdVerified : !/^\d{5,15}$/.test(levelPassPlayerId());
+            document.getElementById('levelpass-spinner').style.display = 'none';
+            document.getElementById('levelpass-modal-close').style.display = 'none';
+            document.getElementById('levelpass-modal-title').innerText = 'Verifica tu pase de nivel';
+            document.getElementById('levelpass-modal-text').innerText = needId
+                ? 'Cada pase de nivel se compra una sola vez por cuenta. Primero ' + (hasVerification ? 'verifica' : 'escribe') + ' tu ID de jugador y luego revisamos cuáles puedes comprar.'
+                : 'Cada pase de nivel se compra una sola vez por cuenta. Revisamos tu ID para mostrarte cuáles puedes comprar; los que no, quedan opacos.';
+            const go = document.getElementById('levelpass-modal-go');
+            go.style.display = '';
+            go.innerText = needId ? (hasVerification ? 'IR A VERIFICAR MI ID' : 'ESCRIBIR MI ID') : 'VERIFICAR AHORA';
+            go.onclick = function() {
+                if (needId) {
+                    const keep = levelPassWanted;
+                    levelPassCloseModal();
+                    levelPassWanted = keep;   // se retoma al verificar el ID
+                    const el = document.getElementById('id-verification-input');
+                    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(function() { el.focus(); }, 350); }
+                    return;
+                }
+                levelPassSearch();
+            };
+            document.getElementById('levelpass-modal-cancel').style.display = '';
+        }
+
         function levelPassReset() {
             if (levelPassTimer) { clearTimeout(levelPassTimer); levelPassTimer = null; }
             levelPass = { pid: '', status: 'none', levels: [], error: '' };
@@ -1210,7 +1254,10 @@
             const bar = document.getElementById('levelpass-bar');
             if (!bar) return;
             // Primero se verifica el ID; el botón sale después, debajo de los paquetes.
-            const visible = hasPasses && (!hasVerification || isIdVerified);
+            // Ahora la revisión se pide desde la ventana al tocar un pase; la barra solo
+            // queda para avisar de un error de búsqueda.
+            const visible = hasPasses && (!hasVerification || isIdVerified)
+                && levelPass.status === 'error' && levelPass.pid === levelPassPlayerId();
             bar.style.display = visible ? '' : 'none';
             if (!visible) return;
             const btn = document.getElementById('btn-levelpass');
@@ -1248,6 +1295,7 @@
 
         function levelPassCloseModal() {
             levelPassModalOpen = false;
+            if (levelPass.status !== 'pending') levelPassWanted = null;
             const modal = document.getElementById('levelpass-modal');
             if (modal) modal.style.display = 'none';
         }
@@ -1258,6 +1306,8 @@
             const title = document.getElementById('levelpass-modal-title');
             const text = document.getElementById('levelpass-modal-text');
             const close = document.getElementById('levelpass-modal-close');
+            document.getElementById('levelpass-modal-go').style.display = 'none';
+            document.getElementById('levelpass-modal-cancel').style.display = 'none';
             if (levelPass.status === 'pending') {
                 spinner.style.display = '';
                 close.style.display = 'none';
@@ -1278,6 +1328,12 @@
                 text.innerText = levelPass.levels.length
                     ? 'Tu ID puede comprar los pases de nivel ' + levelPass.levels.join(', ') + '. Ya puedes elegirlos.'
                     : 'Este ID ya no tiene pases de nivel disponibles para comprar.';
+                const want = levelPassWanted != null ? currentItems.find(it => it.id === levelPassWanted) : null;
+                if (want && levelPass.levels.length) {
+                    text.innerText += levelPassAvailable(want)
+                        ? ' Ya elegimos «' + want.title + '».'
+                        : ' «' + want.title + '» no está disponible para este ID.';
+                }
             } else {
                 title.innerText = 'No se pudo completar la búsqueda';
                 text.innerText = levelPass.error || 'Intenta de nuevo en unos minutos.';
@@ -1294,6 +1350,12 @@
             };
             if (levelPass.status === 'pending') {
                 levelPassTimer = setTimeout(function() { levelPassPoll(pid, 0); }, 3000);
+            }
+            // El pase que tocó el cliente se elige solo si su ID lo puede comprar
+            if (levelPass.status === 'done' && levelPassWanted != null) {
+                const want = currentItems.find(it => it.id === levelPassWanted);
+                if (want && levelPassAvailable(want)) selectedItemId = want.id;
+                if (!levelPassModalOpen) levelPassWanted = null;
             }
             renderSelectedPackages();
             updatePurchaseSummary();
@@ -1350,7 +1412,17 @@
             if (!currentItems.some(it => it.level_pass != null)) return;
             isIdVerified = isIdVerified || false;
             renderSelectedPackages();
-            if (isIdVerified) levelPassRecall();
+            if (isIdVerified) {
+                // Si el cliente había tocado un pase antes de verificar el ID, se retoma.
+                levelPassRecall().then(function() {
+                    if (levelPassWanted == null) return;
+                    const want = currentItems.find(it => it.id === levelPassWanted);
+                    if (!want) { levelPassWanted = null; return; }
+                    if (levelPass.status === 'pending' && levelPass.pid === levelPassPlayerId()) { levelPassShowModal(); return; }
+                    if (!levelPassChecked()) levelPassAsk(want);
+                    else levelPassWanted = null;
+                });
+            }
         }
 
         // Si ese ID ya se revisó antes, se muestra lo guardado sin volver a buscar.
@@ -1547,7 +1619,10 @@
             filteredItems.forEach((item) => {
                 const card = document.createElement('div');
                 card.className = 'st-pack' + (item.id === selectedItemId ? ' on' : '');
-                const lpLocked = !levelPassAvailable(item);
+                // Pases de nivel: se ven como cualquier paquete; al tocar uno sin revisar
+                // sale la ventana de verificación, y tras revisar los no disponibles quedan opacos.
+                const isLevelPass = item.level_pass != null;
+                const lpLocked = isLevelPass && levelPassChecked() && !levelPassAvailable(item);
                 if (lpLocked) {
                     card.style.opacity = '.32';
                     card.style.filter = 'grayscale(1)';
@@ -1555,11 +1630,11 @@
                 }
                 card.onclick = function() {
                     if (lpLocked) {
-                        showToast(levelPass.status === 'done' && levelPass.pid === levelPassPlayerId()
-                            ? 'Este ID no tiene disponible ese pase de nivel.'
-                            : (hasVerification && !isIdVerified
-                                ? 'Verifica tu ID y luego pulsa "Buscar pase de nivel".'
-                                : 'Pulsa "Buscar pase de nivel" (debajo de los paquetes) para ver cuáles puedes comprar.'), true);
+                        showToast('Este ID no tiene disponible ese pase de nivel.', true);
+                        return;
+                    }
+                    if (isLevelPass && !levelPassAvailable(item)) {
+                        levelPassAsk(item);
                         return;
                     }
                     selectedItemId = item.id;
@@ -1961,7 +2036,7 @@
                 return;
             }
             if (!levelPassAvailable(item)) {
-                showToast('Pulsa "Buscar pase de nivel" para confirmar que tu ID puede comprar ese pase.', true);
+                levelPassAsk(item);
                 return;
             }
             if (item.level_pass != null && purchaseQuantity > 1) {

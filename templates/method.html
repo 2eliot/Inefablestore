@@ -53,45 +53,53 @@
       .mt-headtag{font-size:9px;letter-spacing:.12em}
     }
 
-    .mt-wrap{max-width:560px;margin:0 auto;padding:18px 16px 30px;display:flex;flex-direction:column;gap:14px}
-    .mt-card{position:relative;border:1px solid #1f1f1f;background:#0a0a0a;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:14px}
-    .mt-close{position:absolute;top:8px;right:10px;width:20px;height:20px;border-radius:6px;border:1px solid #1f1f1f;display:flex;align-items:center;justify-content:center;font-size:12px;color:#8a8a8a;z-index:2;transition:all .2s}
-    .mt-close:hover{border-color:#3ee07f;color:#3ee07f}
+    .mt-wrap{max-width:560px;margin:0 auto;padding:14px 16px 30px;display:flex;flex-direction:column;gap:14px}
+    .mt-back{align-self:flex-start;font-size:13px;color:#8a8a8a;padding:2px 0}
+    .mt-back:hover{color:#3ee07f}
 
-    .mt-game{display:flex;align-items:center;gap:10px}
-    .mt-game-thumb{width:30px;height:30px;flex:none;border-radius:7px;background:repeating-linear-gradient(135deg,#151515 0 6px,#0e0e0e 6px 12px);overflow:hidden;display:flex;align-items:center;justify-content:center}
-    .mt-game-thumb img{width:100%;height:100%;object-fit:cover}
-    .mt-game-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-    .mt-game-name{font-size:10px;letter-spacing:.16em;color:#3ee07f;text-transform:uppercase}
-    #mt-pack{font-family:'Outfit';font-size:15px;line-height:1;font-weight:700;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    #mt-qty{font-size:11px;color:#8a8a8a}
+    /* Pasos numerados (igual que la app: Método · Paga · Confirma) */
+    .st-bar{display:flex;align-items:center;padding:2px 2px 4px}
+    .st-item{display:flex;align-items:center;gap:6px;flex:none}
+    .st-dot{width:20px;height:20px;border-radius:50%;border:1px solid #3a3a3a;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#8a8a8a}
+    .st-name{font-size:12px;color:#8a8a8a}
+    .st-item.on .st-dot,.st-item.done .st-dot{background:#3ee07f;border-color:#3ee07f;color:#04170b}
+    .st-item.on .st-name{color:#fff;font-weight:700}
+    .st-item.done .st-name{color:#fff}
+    .st-line{flex:1;height:1px;background:#2a2a2a;margin:0 8px;min-width:10px}
+    .st-line.done{background:#3ee07f}
 
-    .mt-headrow{display:flex;align-items:center;justify-content:center;gap:14px;width:100%;min-width:0;overflow:hidden}
-    .mt-headline{flex:0 1 70px;min-width:0;height:1px}
-    .mt-headline.l{background:linear-gradient(90deg,transparent,#3ee07f4d)}
-    .mt-headline.r{background:linear-gradient(90deg,#3ee07f4d,transparent)}
-    .mt-headmid{display:flex;align-items:center;gap:10px}
-    .mt-headtitle{font-family:'Outfit';font-size:19px;letter-spacing:.06em;white-space:nowrap}
-    .mt-headdiamond{width:6px;height:6px;flex:none;background:#3ee07f;transform:rotate(45deg)}
-    @media (max-width:459px){ .mt-headtitle{font-size:16px} }
+    .mt-title{margin:4px 0 0;font-size:22px;font-weight:700;letter-spacing:.01em}
+    .mt-sub{margin:-8px 0 0;font-size:14px;color:#8a8a8a;line-height:1.4}
 
-    .mt-methods{display:flex;flex-direction:column;gap:8px}
-    .mt-method{cursor:pointer;display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:9px;font-size:13px;background:#0d0d0d;border:1px solid #1f1f1f;transition:border-color .2s,background .2s}
-    .mt-method.on{background:#1b1c1f;border-color:#3ee07f}
-    .mt-dot{width:10px;height:10px;flex:none;border-radius:50%;border:1px solid #3a3a3a;background:transparent;transition:all .2s}
-    .mt-method.on .mt-dot{border-color:#3ee07f;background:#3ee07f}
-    .mt-method-icon{width:34px;height:34px;flex:none;border-radius:8px;background:#111;display:none;align-items:center;justify-content:center;overflow:hidden}
-    .mt-method-icon.has-img{display:flex}
-    .mt-method-icon img{width:100%;height:100%;object-fit:contain}
-    .mt-method-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-    .mt-method-name{font-weight:600;color:#eaeaea}
-    .mt-method-note{font-size:11px;color:#8a8a8a}
-    .mt-method-total{flex:none;text-align:right;font-family:'Outfit';font-weight:700;color:#3ee07f;font-size:15px}
+    .mt-methods{display:flex;flex-direction:column;gap:10px}
+    .mt-method{cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px;border-radius:12px;font-size:13px;background:transparent;border:1px solid rgba(255,255,255,.1);transition:border-color .2s,background .2s}
+    .mt-method:hover{border-color:rgba(255,255,255,.22)}
+    .mt-method.on{border-color:#3ee07f;box-shadow:inset 0 0 0 .5px #3ee07f;background:rgba(62,224,127,.04)}
+    .mt-dot{display:none}
+    .mt-method-icon{width:34px;height:34px;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:22px;line-height:1}
+    .mt-method-icon img{width:100%;height:100%;object-fit:contain;border-radius:6px}
+    .mt-method-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+    .mt-method-name{display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:15px;font-weight:600;color:#eaeaea}
+    .mt-rec{font-size:10px;font-weight:600;color:#3ee07f;border:1px solid #3ee07f;border-radius:50px;padding:1px 7px;line-height:1.4}
+    .mt-method-note{font-size:12px;color:#8a8a8a;line-height:1.35}
+    .mt-method-total{flex:none;text-align:right;font-weight:700;color:#eaeaea;font-size:15px;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+    .mt-method.on .mt-method-total{color:#3ee07f}
     .mt-method-cur{display:block;font-size:9px;letter-spacing:.12em;color:#6e6e6e;font-weight:400;text-align:right}
 
-    .mt-continue{padding:15px;border:none;border-radius:10px;background:#3ee07f;color:#06070a;font-size:14px;font-weight:700;letter-spacing:.14em;cursor:pointer;transition:background .2s}
+    .mt-sum{border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+    .mt-sum-title{font-size:12px;font-weight:600;color:#8a8a8a;letter-spacing:.04em}
+    .mt-game{display:flex;align-items:center;gap:10px}
+    .mt-game-thumb{width:34px;height:34px;flex:none;border-radius:8px;background:repeating-linear-gradient(135deg,#151515 0 6px,#0e0e0e 6px 12px);overflow:hidden;display:flex;align-items:center;justify-content:center}
+    .mt-game-thumb img{width:100%;height:100%;object-fit:cover}
+    .mt-game-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+    .mt-game-name{font-size:10px;letter-spacing:.16em;color:#3ee07f;text-transform:uppercase}
+    #mt-pack{font-size:15px;line-height:1.15;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+    #mt-qty{font-size:12px;color:#8a8a8a;flex:none}
+
+    .mt-continue{padding:0 15px;height:48px;border:none;border-radius:12px;background:#3ee07f;color:#06070a;font-size:15px;font-weight:700;letter-spacing:.06em;cursor:pointer;transition:background .2s}
     .mt-continue:hover{background:#5cf094}
-    .mt-note{font-size:11px;color:#6e6e6e;text-align:center}
+    .mt-note{font-size:11px;color:#6e6e6e;text-align:center;margin-top:-4px}
+    @media (min-width:720px){ .mt-wrap{padding-top:26px} .mt-title{font-size:24px} }
   </style>
 </head>
 <body>
@@ -112,9 +120,46 @@
   </div>
 
   <section class="mt-wrap" id="method-root" data-gid="{{ gid }}">
-    <div class="mt-card">
-      <a class="mt-close" href="/#pkg={{ gid }}" aria-label="Volver a la tienda">✕</a>
+    <a class="mt-back" href="/#pkg={{ gid }}" aria-label="Volver a la tienda">← Volver a la tienda</a>
 
+    <div class="st-bar" aria-label="Pasos">
+      <div class="st-item on"><span class="st-dot">1</span><span class="st-name">Método</span></div>
+      <div class="st-line"></div>
+      <div class="st-item"><span class="st-dot">2</span><span class="st-name">Paga</span></div>
+      <div class="st-line"></div>
+      <div class="st-item"><span class="st-dot">3</span><span class="st-name">Confirma</span></div>
+    </div>
+
+    <h1 class="mt-title">¿Cómo quieres pagar?</h1>
+    <p class="mt-sub">Elige un método. Te mostramos cuánto pagarás con cada uno.</p>
+
+    <div class="mt-methods">
+      <div class="mt-method on" data-method="pm">
+        <div class="mt-method-icon" id="mt-icon-pm">🏦</div>
+        <div class="mt-method-info">
+          <div class="mt-method-name">Pago Móvil <span class="mt-rec">Recomendado</span></div>
+          <div class="mt-method-note">Pagas desde tu banco y subes la captura</div>
+        </div>
+        <div class="mt-method-total">
+          <span id="mt-total-bs">--</span>
+          <span class="mt-method-cur">TOTAL EN Bs</span>
+        </div>
+      </div>
+      <div class="mt-method" data-method="binance">
+        <div class="mt-method-icon" id="mt-icon-binance">🟡</div>
+        <div class="mt-method-info">
+          <div class="mt-method-name">Binance</div>
+          <div class="mt-method-note">Transfieres por Binance en USDT</div>
+        </div>
+        <div class="mt-method-total">
+          <span id="mt-total-usd">--</span>
+          <span class="mt-method-cur">TOTAL EN USD</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-sum">
+      <div class="mt-sum-title">Resumen del pedido</div>
       <div class="mt-game">
         <div class="mt-game-thumb">
           {% if game_image %}<img src="{{ game_image }}" alt="{{ game_name }}">{% endif %}
@@ -125,46 +170,10 @@
         </div>
         <div id="mt-qty">Cantidad 1</div>
       </div>
-
-      <div class="mt-headrow">
-        <div class="mt-headline l"></div>
-        <div class="mt-headmid">
-          <div class="mt-headtitle">ELIGE EL MÉTODO DE PAGO</div>
-          <div class="mt-headdiamond"></div>
-        </div>
-        <div class="mt-headline r"></div>
-      </div>
-
-      <div class="mt-methods">
-        <div class="mt-method on" data-method="pm">
-          <div class="mt-dot"></div>
-          <div class="mt-method-icon" id="mt-icon-pm"></div>
-          <div class="mt-method-info">
-            <div class="mt-method-name">Pago móvil</div>
-            <div class="mt-method-note">Bolívares · Instantáneo</div>
-          </div>
-          <div class="mt-method-total">
-            <span id="mt-total-bs">--</span>
-            <span class="mt-method-cur">TOTAL EN Bs</span>
-          </div>
-        </div>
-        <div class="mt-method" data-method="binance">
-          <div class="mt-dot"></div>
-          <div class="mt-method-icon" id="mt-icon-binance"></div>
-          <div class="mt-method-info">
-            <div class="mt-method-name">Binance</div>
-            <div class="mt-method-note">USDT · Instantáneo</div>
-          </div>
-          <div class="mt-method-total">
-            <span id="mt-total-usd">--</span>
-            <span class="mt-method-cur">TOTAL EN USD</span>
-          </div>
-        </div>
-      </div>
-
-      <button class="mt-continue" id="mt-continue" type="button">CONTINUAR ➤</button>
-      <div class="mt-note">Pago protegido · Entrega automática en 1–3 min</div>
     </div>
+
+    <button class="mt-continue" id="mt-continue" type="button">Continuar →</button>
+    <div class="mt-note">Pago protegido · Entrega automática en 1–3 min</div>
   </section>
 </div>
 

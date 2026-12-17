@@ -66,127 +66,162 @@
     .co-qr-hint{font-size:11px;color:#6e6e6e}
 
     /* ---------- Layout ---------- */
-    .co-wrap{max-width:760px;margin:0 auto;padding:16px 16px 28px;display:flex;flex-direction:column;gap:14px}
-    .co-card{border:1px solid #26272a;background:#0f1013;border-radius:12px}
-    .co-divider{height:1px;background:#1b1c1f}
+    .co-wrap{max-width:640px;margin:0 auto;padding:14px 16px 26px;display:flex;flex-direction:column;gap:16px}
+    .co-card{border:1px solid rgba(255,255,255,.1);background:transparent;border-radius:12px}
+    .co-divider{height:1px;background:rgba(255,255,255,.08)}
+    .co-back{align-self:flex-start;font-size:13px;color:#8a8a8a;padding:2px 0;margin-bottom:-6px}
+    .co-back:hover{color:#3ee07f}
+
+    /* Pasos numerados (igual que la app: Método · Paga · Confirma) */
+    .st-bar{display:flex;align-items:center;padding:2px 2px 0}
+    .st-item{display:flex;align-items:center;gap:6px;flex:none}
+    .st-dot{width:20px;height:20px;border-radius:50%;border:1px solid #3a3a3a;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#8a8a8a}
+    .st-name{font-size:12px;color:#8a8a8a}
+    .st-item.on .st-dot,.st-item.done .st-dot{background:#3ee07f;border-color:#3ee07f;color:#04170b}
+    .st-item.on .st-name{color:#fff;font-weight:700}
+    .st-item.done .st-name{color:#fff}
+    .st-line{flex:1;height:1px;background:#2a2a2a;margin:0 8px;min-width:10px}
+    .st-line.done{background:#3ee07f}
+
+    /* Cabecera numerada de cada paso */
+    .co-sec-head{display:flex;align-items:center;gap:10px}
+    .co-sec-num{width:24px;height:24px;flex:none;border-radius:50%;background:rgba(62,224,127,.16);color:#3ee07f;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center}
+    .co-sec-title{margin:0;font-size:18px;font-weight:700;letter-spacing:.01em;flex:1;min-width:0}
+    #co-method-name{display:inline-block;text-transform:lowercase}
+    #co-method-name::first-letter{text-transform:uppercase}
 
     /* ---------- Resumen de la compra (colapsable) ---------- */
     .co-sum-card{position:relative;overflow:hidden}
-    .co-sum-close{position:absolute;top:8px;right:10px;width:20px;height:20px;border-radius:6px;border:1px solid #26272a;display:flex;align-items:center;justify-content:center;font-size:12px;color:#8a8a8a;z-index:2;transition:all .2s}
-    .co-sum-close:hover{border-color:#3ee07f;color:#3ee07f}
-    .co-sum-toggle{display:flex;align-items:center;gap:10px;padding:7px 44px 7px 12px;cursor:pointer}
+    .co-sum-toggle{display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer}
     .co-sum-thumb{width:30px;height:30px;flex:none;border-radius:7px;background:repeating-linear-gradient(135deg,#1b1c1f 0 6px,#121316 6px 12px);overflow:hidden;display:flex;align-items:center;justify-content:center}
     .co-sum-thumb img{width:100%;height:100%;object-fit:cover}
     .co-sum-headcopy{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-    .co-sum-title{font-family:'Outfit';font-size:15px;line-height:1;font-weight:700;letter-spacing:.06em;color:#eaeaea}
+    .co-sum-title{font-size:14px;line-height:1.2;font-weight:600;color:#eaeaea}
     .co-sum-title span{color:#3ee07f}
     .co-sum-sub{font-size:11px;color:#8a8a8a}
-    .co-sum-chevron{flex:none;font-size:13px;color:#8a8a8a;transition:transform .2s}
+    .co-sum-chevron{flex:none;font-size:13px;color:#3ee07f;transition:transform .2s}
     .co-sum-card.open .co-sum-chevron{transform:rotate(180deg)}
     .co-sum-body{display:none}
     .co-sum-card.open .co-sum-body{display:block}
     .co-sum-row{display:flex;align-items:center;gap:14px;padding:12px 14px}
     .co-sum-left{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
     #co-sum-game{font-size:10px;letter-spacing:.16em;color:#3ee07f;text-transform:uppercase}
-    #co-sum-pack{font-family:'Outfit';font-size:22px;line-height:1.15;font-weight:700;overflow:hidden;text-overflow:ellipsis}
+    #co-sum-pack{font-size:18px;line-height:1.15;font-weight:700;overflow:hidden;text-overflow:ellipsis}
     #co-sum-meta{font-size:12px;color:#8a8a8a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .co-sum-right{text-align:right;flex:none}
-    #co-sum-total{font-family:'Outfit';font-size:24px;font-weight:700;color:#3ee07f;line-height:1}
+    #co-sum-total{font-size:20px;font-weight:700;color:#3ee07f;line-height:1}
     #co-sum-old{font-size:12px;color:#6e6e6e;text-decoration:line-through;margin-top:2px}
     #co-sum-qty{font-size:11px;color:#8a8a8a;margin-top:3px}
 
     /* ---------- Nota de código de descuento inválido ---------- */
-    #co-disc-note{border:1px solid #3d1919;background:#1c0b0b;border-radius:12px;padding:12px 14px;text-align:center;font-size:12px;color:#fca5a5;font-weight:600}
+    #co-disc-note{border:1px solid rgba(255,93,93,.35);background:transparent;border-radius:12px;padding:10px 14px;text-align:center;font-size:12px;color:#fca5a5;font-weight:600}
     #co-disc-note[hidden]{display:none !important}
 
-    /* ---------- Información de pago ---------- */
-    .co-pay-card{display:flex;flex-direction:column;gap:12px;padding:16px}
-    .co-method-row{display:flex;align-items:center;justify-content:center;gap:12px}
-    .co-method-line{flex:0 1 60px;min-width:0;height:1px}
-    .co-method-line.l{background:linear-gradient(90deg,transparent,#3ee07f4d)}
-    .co-method-line.r{background:linear-gradient(90deg,#3ee07f4d,transparent)}
-    #co-method-name{font-family:'Outfit';font-size:15px;letter-spacing:.1em;white-space:nowrap;text-transform:uppercase}
-    .co-paytotal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #26272a;background:#121316;border-radius:8px;padding:8px 12px}
-    .co-paytotal-label{font-size:10px;letter-spacing:.12em;color:#8a8a8a}
-    #co-pay-total{font-family:'Outfit';font-size:20px;font-weight:700;color:#3ee07f;line-height:1}
-    #co-pay-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-    .co-field{display:flex;align-items:center;gap:10px;border:1px solid #26272a;background:#121316;border-radius:8px;padding:6px 10px;cursor:pointer;transition:border-color .2s;min-width:0}
-    .co-field:hover{border-color:#3ee07f}
-    .co-field-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-    .co-field-label{font-family:'Outfit';font-size:8px;font-weight:600;letter-spacing:.14em;color:#6e6e6e;text-transform:uppercase}
-    .co-field-value{font-family:'Outfit';font-size:13px;font-weight:500;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .co-field-ico{flex:none;font-size:13px;color:#6e6e6e}
+    /* ---------- Paso 2: paga ---------- */
+    .co-pay-card{display:flex;flex-direction:column;gap:12px;border:none;background:transparent;border-radius:0;padding:0}
+    .co-steps{list-style:none;margin:0;padding:12px;display:flex;flex-direction:column;gap:9px;border:1px solid rgba(255,255,255,.1);border-radius:12px}
+    .co-steps li{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.35;color:#d6d6d6}
+    .co-steps li b{flex:none;width:22px;height:22px;border-radius:50%;background:rgba(62,224,127,.16);color:#3ee07f;font-size:12px;display:flex;align-items:center;justify-content:center}
+    .co-steps li span{padding-top:1px}
+    #co-pay-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .co-field{display:flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.1);background:transparent;border-radius:12px;padding:8px 10px;cursor:pointer;transition:border-color .2s;min-width:0}
+    .co-field:hover{border-color:rgba(62,224,127,.6)}
+    .co-field-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+    .co-field-label{font-size:11px;color:#8a8a8a;text-transform:uppercase;letter-spacing:.06em}
+    .co-field-value{font-size:14px;font-weight:600;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .co-field-ico{flex:none;font-size:13px;color:#8a8a8a}
+    .co-field.copied{border-color:rgba(62,224,127,.6)}
     .co-field.copied .co-field-ico{color:#3ee07f}
-    .co-qr-tile{display:flex;align-items:center;justify-content:center;gap:9px;border:1px solid #26272a;background:#121316;border-radius:8px;padding:7px 10px;cursor:pointer;transition:border-color .2s}
-    .co-qr-tile:hover{border-color:#3ee07f}
-    .co-qr-tile-label{font-size:10px;letter-spacing:.1em;color:#eaeaea}
-    #co-copy-all{padding:8px 10px;border:1px solid #323336;border-radius:8px;background:#121316;color:#eaeaea;font-size:10px;font-weight:700;letter-spacing:.12em;cursor:pointer;transition:all .2s}
+    .co-qr-tile{display:flex;align-items:center;justify-content:center;gap:9px;border:1px solid rgba(255,255,255,.1);background:transparent;border-radius:12px;padding:8px 10px;cursor:pointer;transition:border-color .2s;min-height:50px}
+    .co-qr-tile:hover{border-color:rgba(62,224,127,.6)}
+    .co-qr-tile-label{font-size:13px;font-weight:600;color:#eaeaea}
+    .co-paytotal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid rgba(62,224,127,.6);border-radius:12px;padding:10px 12px}
+    .co-paytotal-label{font-size:11px;letter-spacing:.06em;color:#8a8a8a;text-transform:uppercase}
+    #co-pay-total{font-size:22px;font-weight:700;color:#3ee07f;line-height:1}
+    .co-pay-actions{display:flex}
+    #co-copy-all{padding:8px 14px;border:1px solid rgba(255,255,255,.1);border-radius:10px;background:transparent;color:#eaeaea;font-size:13px;font-weight:600;cursor:pointer;transition:all .2s}
+    #co-copy-all::before{content:'⧉  ';color:#3ee07f}
     #co-copy-all:hover{border-color:#3ee07f;color:#3ee07f}
 
-    /* Aviso de verificación automática Binance (modo auto) */
-    .co-binance-note{margin-top:2px;padding:10px 14px;background:rgba(240,165,42,.08);border:1.5px solid rgba(240,165,42,.35);border-radius:10px;text-align:center;font-size:12px;color:#c4c4c4;line-height:1.45}
-    .co-binance-note b{color:#f0a52a}
+    /* Avisos Binance (auto / pay) */
+    .co-binance-note{margin-top:2px;padding:10px 12px;background:transparent;border:1px solid rgba(255,200,87,.45);border-radius:12px;text-align:center;font-size:12px;color:#c4c4c4;line-height:1.45}
+    .co-binance-note b{color:#ffc857}
     .co-auto-code{display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 4px;flex-wrap:wrap}
-    .co-auto-code-box{background:#1b1c1f;border:2px solid #3ee07f;border-radius:12px;padding:14px 24px;font-size:26px;font-weight:700;letter-spacing:8px;color:#3ee07f;font-family:ui-monospace,monospace}
+    .co-auto-code-box{background:transparent;border:1px solid rgba(62,224,127,.6);border-radius:12px;padding:10px 20px;font-size:24px;font-weight:700;letter-spacing:6px;color:#3ee07f;font-family:ui-monospace,monospace}
+    #binance-auto-card{border:1px solid rgba(62,224,127,.4);border-radius:12px;padding:12px}
+    #binance-auto-card .co-method-row{display:flex;align-items:center;justify-content:center;gap:12px}
+    #binance-auto-card .co-method-line{flex:0 1 50px;min-width:0;height:1px}
+    #binance-auto-card .co-method-line.l{background:linear-gradient(90deg,transparent,#3ee07f4d)}
+    #binance-auto-card .co-method-line.r{background:linear-gradient(90deg,#3ee07f4d,transparent)}
 
-    /* ---------- Tarjeta final: timer + formulario ---------- */
-    .co-final-card{display:flex;flex-direction:column;gap:14px;padding:16px}
-    .co-timer-row{display:flex;align-items:center;justify-content:center;gap:10px}
-    .co-timer-label{font-size:11px;letter-spacing:.14em;color:#6e6e6e}
-    #co-timer{font-family:'Outfit';font-size:24px;font-weight:700;color:#3ee07f;letter-spacing:.08em}
-    .co-form-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:start}
+    /* ---------- Paso 3: confirma ---------- */
+    .co-final-card{display:flex;flex-direction:column;gap:14px;border:none;background:transparent;border-radius:0;padding:0}
+    .co-timer-chip{display:flex;align-items:center;gap:6px;flex:none;border:1px solid rgba(255,255,255,.1);border-radius:50px;padding:3px 10px}
+    .co-timer-label{font-size:11px;color:#8a8a8a}
+    #co-timer{font-size:14px;font-weight:700;color:#3ee07f;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+    .co-form-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
     .co-form-col{display:flex;flex-direction:column;gap:8px;min-width:0}
-    .co-form-lab{font-size:9px;letter-spacing:.14em;color:#6e6e6e;text-align:center;text-transform:uppercase}
-    .co-input{width:100%;padding:9px 12px;border-radius:8px;border:1px solid #323336;background:#121316;color:#eaeaea;font-size:12px;outline:none;transition:border-color .15s}
+    .proof-card{order:-1}
+    .co-form-lab{font-size:12px;color:#8a8a8a}
+    .co-input{width:100%;padding:11px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.03);color:#eaeaea;font-size:14px;outline:none;transition:border-color .15s}
     .co-input::placeholder{color:#6e6e6e}
     .co-input:focus{border-color:#3ee07f}
     .co-ref-wrap{position:relative;display:flex;align-items:center}
-    #co-ref{width:100%;padding:9px 62px 9px 12px;border-radius:8px;border:1px solid #323336;background:#121316;color:#eaeaea;font-family:'Outfit';font-size:12px;text-overflow:ellipsis;outline:none;transition:border-color .15s}
+    #co-ref{width:100%;padding:11px 84px 11px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.03);color:#eaeaea;font-family:'Outfit';font-size:14px;text-overflow:ellipsis;outline:none;transition:border-color .15s}
     #co-ref:focus{border-color:#3ee07f}
     #co-ref::placeholder{color:#6e6e6e}
-    .co-oblig{position:absolute;right:10px;font-size:6px;letter-spacing:.1em;color:#3ee07f;pointer-events:none}
+    .co-oblig{position:absolute;right:12px;font-size:9px;letter-spacing:.1em;color:#3ee07f;pointer-events:none}
     #ref-counter{color:#6e6e6e;font-size:10px;text-align:right;font-weight:700;font-family:ui-monospace,monospace;display:none}
-    #ref-error{color:#ff5d5d;font-size:11px;display:none}
+    #ref-error{color:#ff5d5d;font-size:12px;display:none}
     .co-phone-row{display:flex;gap:8px}
     .phone-prefix{position:relative;flex:none}
-    .phone-cc-btn{display:flex;align-items:center;gap:6px;padding:9px 10px;border-radius:8px;border:1px solid #323336;background:#121316;font-size:12px;color:#c4c4c4;cursor:pointer}
+    .phone-cc-btn{display:flex;align-items:center;gap:6px;padding:11px 10px;height:100%;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.03);font-size:14px;color:#c4c4c4;cursor:pointer}
     .phone-cc-btn img{width:16px;height:11px;border-radius:2px;display:block;flex:0 0 auto}
-    .phone-cc-menu{position:absolute;top:calc(100% + 4px);left:0;z-index:5;background:#121316;border:1px solid #323336;border-radius:8px;overflow:hidden}
+    .phone-cc-menu{position:absolute;top:calc(100% + 4px);left:0;z-index:5;background:#0c0d10;border:1px solid rgba(255,255,255,.14);border-radius:10px;overflow:hidden}
     .phone-cc-menu[hidden]{display:none}
-    .phone-cc-menu button{display:block;width:100%;padding:8px 12px;border:none;background:transparent;color:#eaeaea;font-size:12px;cursor:pointer;white-space:nowrap}
+    .phone-cc-menu button{display:block;width:100%;padding:8px 12px;border:none;background:transparent;color:#eaeaea;font-size:13px;cursor:pointer;white-space:nowrap}
     .phone-cc-menu button:hover{background:#1b1c1f}
     .co-phone-row .co-input{flex:1;min-width:0}
-    .co-save-row{grid-column:1/-1;display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;min-width:0}
+    .co-save-row{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;min-width:0}
     .co-save-row input{position:absolute;opacity:0;width:0;height:0}
-    .co-check{width:17px;height:17px;flex:none;border-radius:5px;border:1px solid #323336;background:transparent;color:transparent;font-size:11px;display:flex;align-items:center;justify-content:center;line-height:1;transition:all .15s}
+    .co-check{width:18px;height:18px;flex:none;border-radius:5px;border:1px solid rgba(255,255,255,.2);background:transparent;color:transparent;font-size:11px;display:flex;align-items:center;justify-content:center;line-height:1;transition:all .15s}
     .co-save-row input:checked ~ .co-check{border-color:#3ee07f;background:#3ee07f;color:#06070a}
-    .co-save-text{font-size:11px;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .co-save-text{font-size:12px;color:#8a8a8a}
 
     /* Dropzone del comprobante */
-    .proof-dropzone{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;height:100%;min-height:132px;border-radius:10px;border:1px dashed #323336;background:#121316;cursor:pointer;transition:border-color .2s,background .2s;padding:10px;text-align:center}
-    .proof-dropzone.uploaded,.proof-dropzone.proof-dropzone--over{border-color:#3ee07f;background:#1b1c1f}
+    .proof-dropzone{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:96px;border-radius:12px;border:1px dashed rgba(255,255,255,.25);background:transparent;cursor:pointer;transition:border-color .2s,background .2s;padding:12px;text-align:center}
+    .proof-dropzone.uploaded,.proof-dropzone.proof-dropzone--over{border-color:#3ee07f;background:rgba(62,224,127,.04)}
     .proof-dropzone.proof-dropzone--error{border-color:#ff5d5d}
-    .proof-oblig{position:absolute;top:7px;right:9px;font-size:6px;letter-spacing:.1em;color:#3ee07f}
+    .proof-oblig{position:absolute;top:8px;right:10px;font-size:9px;letter-spacing:.1em;color:#3ee07f}
     .proof-arrow{font-size:18px;color:#3ee07f;line-height:1}
-    #proofTitle{font-size:12px;font-weight:600;color:#3ee07f}
-    #proofHint{font-size:10px;color:#6e6e6e}
-    #proofPreview{max-width:100%;max-height:90px;border-radius:6px;object-fit:contain;display:none}
-    #proofFileName{font-size:9px;color:#8a8a8a;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:none}
+    #proofTitle{font-size:14px;font-weight:600;color:#eaeaea}
+    .proof-dropzone.uploaded #proofTitle{color:#3ee07f}
+    #proofHint{font-size:12px;color:#8a8a8a}
+    #proofPreview{max-width:100%;max-height:130px;border-radius:8px;object-fit:contain;display:none}
+    #proofFileName{font-size:11px;color:#8a8a8a;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:none}
 
     /* Caja de referencia extraída del comprobante */
-    #captureRefBox{border-radius:10px;border:1px solid #3ee07f4d;background:#1b1c1f;padding:10px 12px;text-align:center}
+    #captureRefBox{border-radius:12px;border:1px solid rgba(62,224,127,.4);background:transparent;padding:8px 12px;text-align:center}
     #captureRefBox[hidden]{display:none !important}
-    #captureRefBox.capture-ref-box--loading{border-color:rgba(240,165,42,.4);background:#1a1205}
-    #captureRefBox.capture-ref-box--loading #captureRefLabel{color:#f0a52a}
-    #captureRefLabel{color:#3ee07f;font-size:10px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-bottom:4px}
+    #captureRefBox.capture-ref-box--loading{border-color:rgba(255,200,87,.45)}
+    #captureRefBox.capture-ref-box--loading #captureRefLabel{color:#ffc857}
+    #captureRefLabel{color:#3ee07f;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;margin-bottom:3px}
     #captureRefValue{color:#eaeaea;font-size:16px;font-weight:700;line-height:1.1;word-break:break-word;font-family:ui-monospace,monospace}
-    #captureRefHint{color:#8a8a8a;font-size:10px;margin-top:4px;line-height:1.4}
+    #captureRefHint{color:#8a8a8a;font-size:11px;margin-top:4px;line-height:1.4}
 
-    .co-warning{font-size:12px;color:#8a8a8a;text-align:center;text-wrap:pretty}
-    .co-warning strong{color:#3ee07f;font-weight:700;letter-spacing:.06em}
-    #btn-co-confirm{padding:15px;border:none;border-radius:10px;font-size:14px;font-weight:700;letter-spacing:.14em;cursor:pointer;background:#3ee07f;color:#06070a;transition:background .2s,color .2s}
+    .co-warning{font-size:12px;color:#8a8a8a;text-align:left;text-wrap:pretty;border:1px solid rgba(255,200,87,.35);border-radius:10px;padding:8px 10px;line-height:1.4}
+    .co-warning strong{color:#ffc857;font-weight:700;letter-spacing:.04em}
+    #btn-co-confirm{height:48px;padding:0 15px;border:none;border-radius:12px;font-size:15px;font-weight:700;letter-spacing:.06em;cursor:pointer;background:#3ee07f;color:#06070a;transition:background .2s,color .2s}
     #btn-co-confirm:hover:not(:disabled){background:#5cf094}
-    #btn-co-confirm:disabled{background:#1b1c1f;color:#5a5a5a;cursor:not-allowed}
+    #btn-co-confirm:disabled{background:rgba(255,255,255,.06);color:#5a5a5a;cursor:not-allowed}
+
+    @media (min-width:720px){
+      .co-wrap{padding-top:26px;gap:18px}
+      .co-form-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+      .proof-card{order:0}
+      .co-save-row{grid-column:1/-1}
+      .proof-dropzone{min-height:132px}
+    }
 
     /* ---------- Modal ID bloqueado ---------- */
     .blocked-overlay{position:fixed;inset:0;background:#050609d9;display:none;align-items:center;justify-content:center;z-index:1000;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);padding:18px}
@@ -242,13 +277,22 @@
 
   <section class="co-wrap" id="checkout" data-gid="{{ gid }}" data-whatsapp="{{ whatsapp_url }}" data-gname="{{ game_name }}" data-gimg="{{ game_image }}" data-direct-pin="{{ direct_to_pin | lower }}" data-profile-email="{{ profile_email }}" data-profile-phone="{{ profile_phone }}">
 
+    <a class="co-back" href="/#pkg={{ gid }}" aria-label="Volver a la tienda">← Volver a la tienda</a>
+
+    <div class="st-bar" aria-label="Pasos">
+      <div class="st-item done"><span class="st-dot">✓</span><span class="st-name">Método</span></div>
+      <div class="st-line done"></div>
+      <div class="st-item on"><span class="st-dot">2</span><span class="st-name">Paga</span></div>
+      <div class="st-line"></div>
+      <div class="st-item"><span class="st-dot">3</span><span class="st-name">Confirma</span></div>
+    </div>
+
     <!-- RESUMEN DE LA COMPRA (colapsable) -->
     <div class="co-card co-sum-card" id="co-sum-card">
-      <a class="co-sum-close" href="/#pkg={{ gid }}" aria-label="Volver a la tienda">✕</a>
       <div class="co-sum-toggle" id="co-sum-toggle">
         <div class="co-sum-thumb" id="co-sum-thumb"></div>
         <div class="co-sum-headcopy">
-          <div class="co-sum-title">RESUMEN DE LA <span>COMPRA</span></div>
+          <div class="co-sum-title">Resumen del pedido</div>
           <div class="co-sum-sub">Detalles de tu compra</div>
         </div>
         <div class="co-sum-chevron">⌄</div>
@@ -273,33 +317,37 @@
 
     <div id="co-disc-note" hidden></div>
 
-    <!-- INFORMACIÓN DE PAGO -->
-    <div class="co-card co-pay-card">
-      <div class="co-method-row">
-        <div class="co-method-line l"></div>
-        <div id="co-method-name">PAGO MÓVIL</div>
-        <div class="co-method-line r"></div>
+    <!-- PASO 2: INFORMACIÓN DE PAGO -->
+    <div class="co-pay-card">
+      <div class="co-sec-head">
+        <span class="co-sec-num">2</span>
+        <h2 class="co-sec-title">Paga con <span id="co-method-name">PAGO MÓVIL</span></h2>
       </div>
+      <ol class="co-steps" id="co-steps"></ol>
+      <div id="co-pay-fields"></div>
       <div class="co-paytotal-row">
-        <div class="co-paytotal-label">TOTAL A PAGAR</div>
+        <div class="co-paytotal-label">Monto a pagar</div>
         <div id="co-pay-total">...</div>
       </div>
-      <div id="co-pay-fields"></div>
-      <button id="co-copy-all" type="button">COPIAR TODO</button>
+      <div class="co-pay-actions"><button id="co-copy-all" type="button">COPIAR TODO</button></div>
     </div>
 
-    <!-- TARJETA FINAL: timer + formulario + confirmar -->
-    <div class="co-card co-final-card" id="co-final-card">
-      <div class="co-timer-row">
-        <div class="co-timer-label">TIEMPO RESTANTE</div>
-        <div id="co-timer">30:00</div>
+    <!-- PASO 3: timer + formulario + confirmar -->
+    <div class="co-final-card" id="co-final-card">
+      <div class="co-sec-head">
+        <span class="co-sec-num">3</span>
+        <h2 class="co-sec-title">Confirma tu pedido</h2>
+        <div class="co-timer-chip">
+          <div class="co-timer-label">Tiempo</div>
+          <div id="co-timer">30:00</div>
+        </div>
       </div>
 
       <div class="co-form-grid">
-        <!-- COL IZQ: referencia + email + teléfono + guardar -->
+        <!-- Referencia + email + teléfono + guardar -->
         <div class="co-form-col">
           <div class="ref-group" style="display:flex;flex-direction:column;gap:8px">
-            <div class="co-form-lab">NÚMERO DE REFERENCIA</div>
+            <div class="co-form-lab">Referencia del pago</div>
             <div class="co-ref-wrap">
               <input id="co-ref" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="Número de referencia" required>
               <div class="co-oblig">OBLIGATORIO</div>
@@ -307,6 +355,7 @@
             <div id="ref-counter"></div>
             <div id="ref-error"></div>
           </div>
+          <div class="co-form-lab">Tus datos de contacto</div>
           <input id="checkout-email" class="co-input" type="email" placeholder="Correo electrónico" autocomplete="email">
           <div class="co-phone-row">
             <div class="phone-prefix">
@@ -324,13 +373,13 @@
           </div>
           <!-- Aviso: solo con verificación del Banco de Venezuela -->
           <div id="co-bdv-box" hidden style="display:none" class="co-form-lab">
-            <span style="text-transform:none;letter-spacing:0;font-size:10px;color:#8a8a8a">
+            <span style="font-size:11px;color:#8a8a8a">
               El teléfono debe ser el número desde el que hiciste el Pago Móvil. En la referencia escribe al menos los últimos 6 dígitos del comprobante.
             </span>
           </div>
         </div>
 
-        <!-- COL DER: captura del comprobante -->
+        <!-- Captura del comprobante -->
         <div class="co-form-col proof-card">
           <div class="proof-dropzone" id="proofDropzone">
             <input type="file" id="payment_capture" name="payment_capture" accept="image/*" style="display:none;">
@@ -356,8 +405,6 @@
           <span class="co-save-text">Guardar datos para futuras compras</span>
         </label>
       </div>
-
-      <div class="co-divider"></div>
 
       <div class="co-warning"><strong>IMPORTANTE:</strong> subir comprobantes falsos resultará en el bloqueo permanente de tu cuenta.</div>
 

@@ -783,8 +783,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let copyValues = () => [];
 
+    // Pasos didácticos numerados (solo pinta texto en la lista, igual que la app)
+    const stepsEl = document.getElementById('co-steps');
+    const setSteps = (list) => {
+      if (!stepsEl) return;
+      stepsEl.innerHTML = '';
+      list.forEach((txt, i) => {
+        const li = document.createElement('li');
+        const n = document.createElement('b');
+        n.textContent = String(i + 1);
+        const t = document.createElement('span');
+        t.textContent = txt;
+        li.appendChild(n);
+        li.appendChild(t);
+        stepsEl.appendChild(li);
+      });
+    };
+
     if (currency === 'BSD') {
       if (methodNameEl) methodNameEl.textContent = 'PAGO MÓVIL';
+      setSteps(['Abre la app de tu banco y entra a Pago Móvil.', 'Copia estos datos (toca cada uno para copiarlo).', 'Envía exactamente el monto indicado abajo y guarda la captura.']);
       const bank = (paymentsCfg && paymentsCfg.pm_bank) || '';
       const cedula = (paymentsCfg && paymentsCfg.pm_id) || '';
       const phone = (paymentsCfg && paymentsCfg.pm_phone) || '';
@@ -801,6 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
       };
     } else if (isBinancePay) {
       if (methodNameEl) methodNameEl.textContent = 'BINANCE PAY';
+      setSteps(['Pulsa «Pagar con Binance Pay» al final de esta página.', 'Se abrirá Binance para que confirmes el pago en USDT.', 'Vuelve aquí: tu orden se aprueba sola al confirmarse el pago.']);
       const note = document.createElement('div');
       note.className = 'co-binance-note';
       note.style.gridColumn = '1 / -1';
@@ -820,6 +839,9 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     } else {
       if (methodNameEl) methodNameEl.textContent = 'BINANCE';
+      setSteps(isBinanceAuto
+        ? ['Abre Binance y envía el pago a estos datos.', 'En la «Nota del beneficiario» escribe el código de verificación.', 'Envía exactamente el monto indicado abajo.']
+        : ['Abre Binance y envía el pago a estos datos.', 'Copia cada dato tocándolo.', 'Envía exactamente el monto indicado abajo y guarda la captura.']);
       const email = (paymentsCfg && paymentsCfg.binance_email) || '';
       const phone = (paymentsCfg && paymentsCfg.binance_phone) || '';
       const qr = (paymentsCfg && paymentsCfg.binance_qr_path) || '';

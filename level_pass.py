@@ -330,7 +330,7 @@ def init_level_pass(app, db, g):
         player_id = str(player_id or "").strip()
         row = LevelPassCheck.query.filter_by(player_id=player_id).first() if player_id else None
         if row is None or not _is_fresh_result(row):
-            return 'Primero pulsa "Buscar pase de nivel" con tu ID para ver qué pases puedes comprar.'
+            return 'Primero toca el pase de nivel y verifica tu ID para ver qué pases puedes comprar.'
         available = set(_from_csv(row.levels))
         missing = [level for level in levels if level not in available]
         if missing:
