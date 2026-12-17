@@ -247,6 +247,79 @@
     .co-footer-wa:hover{background:#1b1c1f;color:#3ee07f}
     .co-footer-bottom{width:100%;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;font-size:12px;color:#6e6e6e}
     .co-footer-terms{color:#8a8a8a;text-decoration:underline}
+
+    /* ---------- Pasos separados: «Paga» y «Confirma» (checkout-pasos.js) ---------- */
+    #checkout[data-step="pay"] #co-final-card{display:none !important}
+    #checkout[data-step="confirm"] .co-sum-card,
+    #checkout[data-step="confirm"] .co-pay-card,
+    #checkout[data-step="confirm"] #co-disc-note,
+    #checkout[data-step="confirm"] .co-next-wrap,
+    #checkout[data-step="confirm"] .co-back{display:none !important}
+    .co-next-wrap{display:flex;flex-direction:column;gap:4px}
+    .co-next{height:44px;border:none;border-radius:12px;font-size:14px;font-weight:700;letter-spacing:.03em;cursor:pointer;background:#3ee07f;color:#06070a;font-family:inherit;transition:background .2s}
+    .co-next:hover:not(:disabled){background:#5cf094}
+    .co-next:disabled{background:rgba(255,255,255,.06);color:#5a5a5a;cursor:not-allowed}
+    .co-next-hint{font-size:11px;color:#8a8a8a;text-align:center;min-height:14px}
+    .co-confirm-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:-4px}
+    .co-back2{background:none;border:none;padding:2px 0;color:#8a8a8a;font-size:12px;cursor:pointer;font-family:inherit}
+    .co-back2:hover{color:#3ee07f}
+    .co-amount-pill{font-size:12px;font-weight:700;color:#3ee07f;border:1px solid rgba(62,224,127,.4);border-radius:50px;padding:2px 10px;white-space:nowrap}
+    .co-amount-pill:empty{display:none}
+
+    /* ---------- Todo más compacto, como en la app ---------- */
+    .co-topbar{height:48px}
+    .co-wrap{gap:12px;padding:10px 14px 20px}
+    .co-back{font-size:12px}
+    .st-dot{width:18px;height:18px;font-size:10px}
+    .st-name{font-size:11px}
+    .co-sec-num{width:20px;height:20px;font-size:11px}
+    .co-sec-title{font-size:16px}
+    .co-sum-toggle{padding:6px 10px}
+    .co-sum-thumb{width:26px;height:26px}
+    .co-sum-title{font-size:13px}
+    .co-sum-sub{font-size:10px}
+    #co-sum-pack{font-size:15px}
+    #co-sum-total{font-size:16px}
+    .co-pay-card{gap:10px}
+    .co-steps{padding:10px;gap:7px}
+    .co-steps li{font-size:13px;gap:8px}
+    .co-steps li b{width:19px;height:19px;font-size:11px}
+    #co-pay-fields{gap:6px}
+    .co-field{padding:7px 9px;border-radius:10px}
+    .co-field-label{font-size:10px}
+    .co-field-value{font-size:13px}
+    .co-qr-tile{min-height:44px;border-radius:10px}
+    .co-qr-tile-label{font-size:12px}
+    .co-paytotal-row{padding:8px 10px;border-radius:10px}
+    .co-paytotal-label{font-size:10px}
+    #co-pay-total{font-size:18px}
+    #co-copy-all{padding:6px 12px;font-size:12px}
+    .co-binance-note{font-size:11px;padding:8px 10px}
+    .co-auto-code-box{font-size:20px;padding:8px 16px;letter-spacing:4px}
+    .co-final-card{gap:10px}
+    .co-timer-label{font-size:10px}
+    #co-timer{font-size:12px}
+    .co-form-lab{font-size:11px}
+    .co-input,#co-ref{padding:9px 11px;font-size:13px;border-radius:10px}
+    #co-ref{padding-right:80px}
+    .phone-cc-btn{padding:9px 9px;font-size:13px;border-radius:10px}
+    .proof-dropzone{min-height:80px;padding:10px;border-radius:10px}
+    #proofTitle{font-size:13px}
+    #proofHint{font-size:11px}
+    #proofPreview{max-height:110px}
+    #captureRefValue{font-size:14px}
+    .co-save-text{font-size:11px}
+    .co-warning{font-size:11px;padding:7px 9px}
+    #btn-co-confirm{height:44px;font-size:14px;letter-spacing:.04em}
+    .co-footer{padding:20px 16px 16px;margin-top:14px}
+    .co-footer-inner{gap:12px}
+    .co-footer-desc{font-size:12px}
+    .co-chip{font-size:11px;padding:5px 11px}
+    .co-footer-contact{gap:8px}
+    .co-footer-contact-title{font-size:11px}
+    .co-footer-mail{font-size:13px}
+    .co-footer-wa{padding:9px 18px;font-size:12px}
+    .co-footer-bottom{font-size:11px}
   </style>
 </head>
 <body>
@@ -460,6 +533,7 @@
 </div>
 
 <script src="{{ static_url('js/checkout.js') }}" defer></script>
+<script src="{{ static_url('js/checkout-pasos.js') }}" defer></script>
 {% include '_flop_ia.html' %}
 </body>
 </html>
