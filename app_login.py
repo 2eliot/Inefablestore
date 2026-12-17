@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from flask import jsonify, render_template, request, session
 from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy.exc import IntegrityError
+from werkzeug.security import generate_password_hash
 
 APP_SCHEME = "inefablejuegos"
 # Apps que pueden usar este puente: valor de ?app= → (esquema de vuelta, nombre visible).
@@ -310,5 +311,49 @@ def init_app_login(app, db, store):
         resp = jsonify({"ok": True, "days": RANKING_DAYS, "top": top, "me": me})
         resp.headers["Cache-Control"] = "private, max-age=60"
         return resp
+
+    # ------------------------------------------------------- borrar cuenta (Play Store)
+    @app.route("/app/borrar-cuenta", methods=["POST"])
+    def app_delete_account():
+        """Borra la cuenta del cliente con sesión. Se anonimiza la fila (nombre, correo,
+        teléfono, contraseña, Google, puntos) y se cierran sus sesiones de la app.
+        Los pedidos se conservan sin cambios como registro de ventas (obligación contable).
+        Solo JSON (evita envíos de formularios desde otros sitios) y con confirmación escrita."""
+        if not request.is_json:
+            return _err("Solicitud inválida")
+        data = request.get_json(silent=True) or {}
+        if str(data.get("confirm") or "").strip().upper() != "BORRAR":
+            return _err("Escribe BORRAR para confirmar")
+        user_row = _session_customer()
+        if not user_row:
+            return _err("Inicia sesión para borrar tu cuenta", 401)
+        uid = int(user_row.id)
+        try:
+            user_row.name = ""
+            user_row.email = f"borrada-{uid}-{secrets.token_hex(6)}@cuenta-borrada.invalid"
+            user_row.phone = ""
+            user_row.password_hash = generate_password_hash(secrets.token_urlsafe(48))  # contraseña imposible de adivinar
+            user_row.google_sub = ""
+            if hasattr(user_row, "pm_bank"):
+                user_row.pm_bank = ""
+            if hasattr(user_row, "points"):
+                user_row.points = 0
+            AppLoginToken.query.filter_by(user_id=uid).delete(synchronize_session=False)
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            return _err("No se pudo borrar la cuenta ahora. Intenta de nuevo o escríbenos.", 500)
+        session.pop("user", None)
+        return _no_store(jsonify({"ok": True}))
+
+    @app.route("/borrar-cuenta", methods=["GET"])
+    def delete_account_page():
+        """Página pública para pedir el borrado (requisito de Google Play)."""
+        user_row = _session_customer()
+        return _no_store(app.make_response(render_template("borrar_cuenta.html", user_row=user_row)))
+
+    @app.route("/privacidad", methods=["GET"])
+    def privacy_page():
+        return render_template("privacidad.html")
 
     return {"challenge_for": challenge_for}

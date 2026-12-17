@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Borrar mi cuenta · Inefablestore</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+               background: #08090b; color: #e5e7eb; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding: 20px; }
+        .card { width: 100%; max-width: 440px; border: 1px solid #26272a; border-radius: 16px; padding: 24px 20px; }
+        h1 { font-size: 19px; margin: 0 0 10px; color: #fff; }
+        p, li { font-size: 13.5px; line-height: 1.55; color: #b8bdc4; }
+        ul { padding-left: 18px; margin: 6px 0 14px; }
+        .who { color: #3ee07f; font-weight: 700; word-break: break-all; }
+        input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #2e3034; background: #111214; color: #fff; font-size: 15px; margin: 6px 0 12px; }
+        .btn { display: block; width: 100%; padding: 13px; border-radius: 10px; border: 0; font-size: 14px; font-weight: 800; cursor: pointer; text-align: center; text-decoration: none; }
+        .rojo { background: #e5484d; color: #fff; }
+        .rojo:disabled { opacity: .5; }
+        .verde { background: #3ee07f; color: #04130d; }
+        .msg { font-size: 13px; margin-top: 10px; }
+        .err { color: #fca5a5; } .ok { color: #3ee07f; }
+        a { color: #3ee07f; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>Borrar mi cuenta de Inefablestore</h1>
+    <p>Al borrar tu cuenta eliminamos:</p>
+    <ul>
+        <li>Tu nombre, correo, teléfono y contraseña.</li>
+        <li>El vínculo con tu cuenta de Google.</li>
+        <li>Tus puntos y las sesiones abiertas en la app.</li>
+    </ul>
+    <p>Los pedidos ya realizados se conservan como registro de ventas (obligación contable). Esta acción no se puede deshacer.</p>
+    <p>También puedes hacerlo desde la app: <b>Cuenta → Borrar mi cuenta</b>.</p>
+    {% if user_row %}
+        <p>Sesión iniciada como <span class="who">{{ user_row.email }}</span>.</p>
+        <label for="conf">Escribe <b>BORRAR</b> para confirmar:</label>
+        <input id="conf" autocomplete="off" autocapitalize="characters">
+        <button class="btn rojo" id="borrar" type="button" disabled>Borrar mi cuenta</button>
+        <p class="msg" id="msg"></p>
+        <script>
+            (function () {
+                var inp = document.getElementById('conf'), btn = document.getElementById('borrar'), msg = document.getElementById('msg');
+                inp.addEventListener('input', function () { btn.disabled = inp.value.trim().toUpperCase() !== 'BORRAR'; });
+                btn.addEventListener('click', async function () {
+                    btn.disabled = true; msg.className = 'msg'; msg.textContent = 'Borrando...';
+                    try {
+                        var r = await fetch('/app/borrar-cuenta', { method: 'POST', credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: inp.value }) });
+                        var d = await r.json();
+                        if (d && d.ok) { msg.className = 'msg ok'; msg.textContent = 'Tu cuenta fue borrada.'; inp.disabled = true; return; }
+                        msg.className = 'msg err'; msg.textContent = (d && d.error) || 'No se pudo borrar la cuenta.';
+                    } catch (e) { msg.className = 'msg err'; msg.textContent = 'Sin conexión. Intenta de nuevo.'; }
+                    btn.disabled = false;
+                });
+            })();
+        </script>
+    {% else %}
+        <p>Para borrar tu cuenta primero inicia sesión en la tienda con esa cuenta y vuelve a esta página.</p>
+        <a class="btn verde" href="/?login=1&next=/borrar-cuenta">Iniciar sesión</a>
+    {% endif %}
+    <p style="margin-top:16px"><a href="/privacidad">Política de privacidad</a></p>
+</div>
+</body>
+</html>
