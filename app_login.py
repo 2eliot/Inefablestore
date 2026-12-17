@@ -255,4 +255,60 @@ def init_app_login(app, db, store):
             online = 0
         return _no_store(jsonify({"ok": True, "online": max(int(online), 1)}))
 
+    # ------------------------------------------------------- ranking de compradores
+    RANKING_DAYS = 7          # las órdenes se archivan a los ~7 días: ranking semanal
+    RANKING_TOP = 10
+    RANKING_CACHE_SECONDS = 300
+    _ranking_cache = {"at": None, "rows": []}
+
+    def _ranking_mask(text):
+        raw = str(text or "").strip()
+        if "@" in raw:
+            raw = raw.split("@")[0].strip()
+        return f"{raw[:2]}***" if raw else "an***"
+
+    def _ranking_rows():
+        now = datetime.utcnow()
+        cached_at = _ranking_cache["at"]
+        if cached_at and (now - cached_at).total_seconds() < RANKING_CACHE_SECONDS:
+            return _ranking_cache["rows"]
+        Order = store["Order"]
+        cnt = db.func.count(Order.id)
+        rows = (db.session.query(Order.user_id, cnt)
+                .filter(Order.user_id.isnot(None),
+                        Order.status.in_(("approved", "delivered")),
+                        Order.created_at >= now - timedelta(days=RANKING_DAYS))
+                .group_by(Order.user_id)
+                .order_by(cnt.desc(), db.func.max(Order.id).asc())
+                .all())
+        ids = [int(uid) for uid, _ in rows[:RANKING_TOP]]
+        names = {u.id: (u.name or u.email or "") for u in User.query.filter(User.id.in_(ids)).all()} if ids else {}
+        out = [{"user_id": int(uid), "count": int(n)} for uid, n in rows]
+        for r in out[:RANKING_TOP]:
+            r["name"] = _ranking_mask(names.get(r["user_id"], ""))
+        _ranking_cache["at"], _ranking_cache["rows"] = now, out
+        return out
+
+    @app.route("/app/ranking", methods=["GET"])
+    def app_buyers_ranking():
+        """Top de compradores de la semana (compras aprobadas/entregadas).
+        Nombres censurados; con sesión de cliente incluye su propio puesto."""
+        try:
+            rows = _ranking_rows()
+        except Exception:
+            db.session.rollback()
+            rows = []
+        top = [{"pos": i + 1, "name": r["name"], "count": r["count"]}
+               for i, r in enumerate(rows[:RANKING_TOP])]
+        me = None
+        u = session.get("user") or {}
+        if u.get("role") == "user" and u.get("user_id"):
+            for i, r in enumerate(rows):
+                if r["user_id"] == int(u["user_id"]):
+                    me = {"pos": i + 1, "count": r["count"]}
+                    break
+        resp = jsonify({"ok": True, "days": RANKING_DAYS, "top": top, "me": me})
+        resp.headers["Cache-Control"] = "private, max-age=60"
+        return resp
+
     return {"challenge_for": challenge_for}
