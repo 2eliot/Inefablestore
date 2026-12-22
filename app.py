@@ -8843,6 +8843,9 @@ GIFT_CODE_BLOCKS = 3  # 3 bloques de 4 = 12 caracteres útiles
 GIFT_MAX_BATCH_SIZE = 500
 GIFT_ATTEMPT_LIMIT = 12
 GIFT_ATTEMPT_WINDOW_MINUTES = 15
+# Un mismo ID (en el mismo juego) no puede canjear dos códigos seguidos: tiene
+# que esperar este rato. Así no ganan siempre las mismas personas.
+GIFT_PLAYER_COOLDOWN_MINUTES = 30
 GIFT_ENABLED_KEY = "gift_redeem_enabled"
 GIFT_RATE_LIMIT_MESSAGE = "Demasiados intentos seguidos. Espera unos minutos antes de volver a probar."
 
@@ -8880,6 +8883,14 @@ def _gift_format_code(code: str) -> str:
     """Presenta el código en bloques de 4: ABCD-EFGH-JKMN."""
     code = _gift_normalize_code(code)
     return "-".join(code[i:i + GIFT_CODE_BLOCK] for i in range(0, len(code), GIFT_CODE_BLOCK))
+
+
+def _gift_mask_code(code: str) -> str:
+    """Código enmascarado para vistas públicas: ••••-••••-JKMN (solo el último bloque)."""
+    blocks = [b for b in _gift_format_code(code).split("-") if b]
+    if len(blocks) <= 1:
+        return "••••"
+    return "-".join(["••••"] * (len(blocks) - 1) + [blocks[-1]])
 
 
 def _gift_generate_code() -> str:
@@ -9064,18 +9075,73 @@ def _gift_prize_payload(gift) -> dict:
     }
 
 
-def _gift_claim(gift_id, player_id, zone_id="", nickname=""):
+def _gift_player_cooldown_seconds(store_package_id, player_id) -> int:
+    """Segundos que le faltan a ese ID para poder canjear otro código en ese juego.
+
+    0 = puede canjear. Cuenta solo canjes usados de verdad: si el código se
+    liberó porque la orden no llegó a crearse, no cuenta. El mismo número en
+    otro juego es otro ID.
+    """
+    ident = str(player_id or "").strip().lower()
+    if not ident:
+        return 0
+    now = datetime.utcnow()
+    cutoff = now - timedelta(minutes=GIFT_PLAYER_COOLDOWN_MINUTES)
+    last = (
+        db.session.query(GiftCode.used_at)
+        .filter(
+            GiftCode.is_used == True,
+            GiftCode.used_at != None,
+            GiftCode.used_at >= cutoff,
+            GiftCode.store_package_id == int(store_package_id or 0),
+            db.func.lower(GiftCode.used_player_id) == ident,
+        )
+        .order_by(GiftCode.used_at.desc())
+        .first()
+    )
+    if not last or not last[0]:
+        return 0
+    falta = (last[0] + timedelta(minutes=GIFT_PLAYER_COOLDOWN_MINUTES) - now).total_seconds()
+    return max(1, int(falta))
+
+
+def _gift_claim(gift_id, player_id, zone_id="", nickname="", store_package_id=None):
     """Marca el código como usado de forma atómica.
 
     El UPDATE condicional (is_used = False) es lo que impide que dos peticiones
     simultáneas con el mismo código entreguen dos recargas: solo una ve filas
-    afectadas. Devuelve el GiftCode ya reservado, o None si alguien se adelantó.
+    afectadas.
+
+    Antes comprueba la espera entre canjes del mismo ID. Esa comprobación y el
+    UPDATE van en la misma transacción y detrás de un candado por jugador
+    (pg_advisory_xact_lock, se suelta solo al terminar la transacción): sin él,
+    dos canjes simultáneos del mismo ID con códigos distintos pasarían los dos
+    la comprobación antes de que el otro marcara el suyo.
+
+    Devuelve (GiftCode reservado, "") o (None, motivo).
     """
     ahora = datetime.utcnow()
     try:
+        ident = str(player_id or "").strip().lower()
+        if ident and store_package_id:
+            if db.engine.dialect.name == "postgresql":
+                from sqlalchemy import text
+                db.session.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                    {"k": f"gift_player:{int(store_package_id)}:{ident}"},
+                )
+            espera = _gift_player_cooldown_seconds(store_package_id, player_id)
+            if espera:
+                db.session.rollback()
+                minutos = max(1, (espera + 59) // 60)
+                return None, (
+                    f"Este ID ya canjeó un código. Puedes volver a canjear otro "
+                    f"código en {minutos} minuto(s)."
+                )
         tomado = db.session.query(GiftCode).filter(
             GiftCode.id == gift_id,
             GiftCode.is_used == False,
+            GiftCode.active == True,
         ).update(
             {
                 "is_used": True,
@@ -9088,13 +9154,13 @@ def _gift_claim(gift_id, player_id, zone_id="", nickname=""):
         )
         if not tomado:
             db.session.rollback()
-            return None
+            return None, "Ese código acaba de ser canjeado."
         db.session.commit()
     except Exception as exc:
         db.session.rollback()
         print(f"[GiftCode] Error reservando código #{gift_id}: {exc}")
-        return None
-    return GiftCode.query.get(gift_id)
+        return None, "No se pudo procesar el canje, intenta de nuevo en un momento."
+    return GiftCode.query.get(gift_id), ""
 
 
 def _gift_release(gift) -> None:
@@ -9123,9 +9189,12 @@ def _gift_redeem(gift, player_id, zone_id="", nickname=""):
     if not item:
         return False, "El premio de ese código ya no está disponible.", None
 
-    reservado = _gift_claim(gift.id, player_id, zone_id=zone_id, nickname=nickname)
+    reservado, motivo = _gift_claim(
+        gift.id, player_id, zone_id=zone_id, nickname=nickname,
+        store_package_id=item.store_package_id,
+    )
     if not reservado:
-        return False, "Ese código acaba de ser canjeado.", None
+        return False, motivo or "Ese código acaba de ser canjeado.", None
 
     try:
         order = Order(
@@ -9189,7 +9258,10 @@ def _gift_redeem(gift, player_id, zone_id="", nickname=""):
 def _gift_serialize_redemption(gift) -> dict:
     """Lo que ve el cliente en su historial: sin datos internos."""
     return {
-        "code": _gift_format_code(gift.code),
+        # El historial se consulta solo con el ID del jugador, sin sesión: se
+        # muestra solo el último bloque para que nadie saque códigos completos
+        # poniendo el ID de otro.
+        "code": _gift_mask_code(gift.code),
         "prize": gift.prize_title or "",
         "date": _gift_fmt_ve(gift.used_at),
         "order_id": int(gift.order_id or 0),
@@ -9323,7 +9395,7 @@ def store_gift_history():
 
     rows = (
         GiftCode.query
-        .filter(GiftCode.is_used == True, GiftCode.used_player_id == player_id)
+        .filter(GiftCode.is_used == True, db.func.lower(GiftCode.used_player_id) == player_id.lower())
         .order_by(GiftCode.used_at.desc())
         .limit(20)
         .all()
