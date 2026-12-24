@@ -2864,6 +2864,24 @@ def _email_delivery_codes(o):
             codes = [o.delivery_code.strip()]
     except Exception:
         pass
+    if not codes:
+        # Entrega automática (p. ej. Roblox vía Revendedores): los PINs quedan
+        # en automation_json, no en delivery_codes_json.
+        try:
+            state = json.loads(o.automation_json or "{}")
+            units = state.get("units") if isinstance(state, dict) else None
+            for unit in units or []:
+                if not isinstance(unit, dict) or (unit.get("status") or "") != "completed":
+                    continue
+                pins = unit.get("pins")
+                unit_codes = [str(p).strip() for p in (pins if isinstance(pins, list) else []) if str(p).strip()]
+                if not unit_codes and str(unit.get("pin_code") or "").strip():
+                    unit_codes = [str(unit.get("pin_code")).strip()]
+                for code in unit_codes:
+                    if code not in codes:
+                        codes.append(code)
+        except Exception:
+            pass
     return codes
 
 
@@ -15265,11 +15283,7 @@ def admin_orders_list():
                 if isinstance(parsed, list):
                     items_payload = parsed
 
-            delivery_codes = []
-            if (x.delivery_codes_json or '').strip():
-                dc_parsed = json.loads(x.delivery_codes_json or '[]')
-                if isinstance(dc_parsed, list):
-                    delivery_codes = [str(c or '').strip() for c in dc_parsed if str(c or '').strip()]
+            delivery_codes = _email_delivery_codes(x)
 
             auto_summary = _summarize_order_auto_recharges(_build_order_auto_recharge_units(x))
             payment_state = _pabilo_get_payment_state(x)
@@ -15494,16 +15508,8 @@ def orders_my():
                     items_payload = parsed
         except Exception:
             items_payload = []
-        delivery_codes = []
-        try:
-            if (x.delivery_codes_json or '').strip():
-                dc_parsed = json.loads(x.delivery_codes_json or '[]')
-                if isinstance(dc_parsed, list):
-                    delivery_codes = [str(c or '').strip() for c in dc_parsed if str(c or '').strip()]
-        except Exception:
-            delivery_codes = []
-        if not delivery_codes and (x.delivery_code or '').strip():
-            delivery_codes = [x.delivery_code.strip()]
+        # Incluye los PINs de la entrega automática (automation_json)
+        delivery_codes = _email_delivery_codes(x) if (x.status or "") in ("approved", "delivered") else []
         underpaid_info = {}
         try:
             if (x.status or "").lower() == "pending":
