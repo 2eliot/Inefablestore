@@ -410,6 +410,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const qEmail = qs.get('e') || '';
   const qPhone = qs.get('p') || '';
   const qQtyRaw = qs.get('q');
+  // Varios pases de nivel en una sola orden: ?items=<id>,<id>,... (cada uno x1)
+  const qItemIds = (qs.get('items') || '').split(',').map(x => parseInt(x, 10)).filter((x, i, a) => !isNaN(x) && x > 0 && a.indexOf(x) === i);
   let quantity = 1;
   try {
     const qn = parseInt(qQtyRaw, 10);
@@ -421,6 +423,20 @@ document.addEventListener('DOMContentLoaded', () => {
   // If method is explicitly provided, it wins
   let currency = (qMethod === 'pm') ? 'BSD' : (qMethod === 'binance') ? 'USD' : ((qCur === 'BSD' || qCur === 'USD') ? qCur : 'USD');
   let selectedIndex = (qSel !== null && !isNaN(parseInt(qSel, 10))) ? parseInt(qSel, 10) : -1;
+
+  // Líneas de la orden: [{item, qty}]. Con ?items=a,b,... son varios pases (qty 1 cada uno);
+  // si algún id ya no existe se cae al ítem único de siempre (sel/item + q).
+  function getOrderLines() {
+    if (!allItems || selectedIndex < 0 || selectedIndex >= allItems.length) return [];
+    if (qItemIds.length > 1) {
+      const lines = qItemIds.map(id => allItems.find(it => Number(it.id) === id)).filter(Boolean).map(it => ({ item: it, qty: 1 }));
+      if (lines.length === qItemIds.length) return lines;
+    }
+    return [{ item: allItems[selectedIndex], qty: Math.max(1, quantity || 1) }];
+  }
+  function orderEntries() {
+    return getOrderLines().map(l => ({ item_id: l.item.id, qty: l.qty }));
+  }
 
   function splitPhoneParts(rawPhone) {
     const raw = String(rawPhone || '').trim();
@@ -597,16 +613,17 @@ document.addEventListener('DOMContentLoaded', () => {
   function computeTotals() {
     // Returns { amount, displayCurrency, usedCurrency, baseBeforeDiscount }
     if (!allItems || selectedIndex < 0 || selectedIndex >= allItems.length) return { amount: 0, displayCurrency: currency, usedCurrency: currency, baseBeforeDiscount: 0 };
-    const unitUsd = Number(allItems[selectedIndex].price || 0);
-    const qty = Math.max(1, quantity || 1);
-    const baseUsd = unitUsd * qty;
+    const lines = getOrderLines();
+    const unitUsd = Number(lines[0].item.price || 0);   // el descuento va a 1 unidad de la primera línea
+    const qty = Math.max(1, lines[0].qty || 1);
+    const baseUsd = lines.reduce((acc, l) => acc + Number(l.item.price || 0) * l.qty, 0);
     // Apply influencer discount ONLY to 1 unit, not to all quantity
     let totalUsd = baseUsd;
     if (window.__validRef) {
       // Prefer item-specific discount when available
       let frac = Number(window.__validRef.discount || 0);
       try {
-        const it = (allItems && selectedIndex >= 0) ? allItems[selectedIndex] : null;
+        const it = lines[0].item;
         // Items with no_discount flag are excluded from all discount codes
         if (it && it.no_discount) frac = 0;
         if (it && frac > 0 && Array.isArray(window.__validRef.item_discounts)) {
@@ -615,7 +632,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } catch(_){}
       if (frac > 0) {
-        totalUsd = (unitUsd * qty) - (unitUsd * frac);
+        totalUsd = baseUsd - (unitUsd * frac);
       }
     }
     if (currency === 'BSD') {
@@ -679,11 +696,17 @@ document.addEventListener('DOMContentLoaded', () => {
     let selectedTitle = '';
     try {
       if (allItems && selectedIndex >= 0 && selectedIndex < allItems.length) {
-        const item = allItems[selectedIndex];
-        const baseTitle = String(item.title || '').trim();
-        const subtitle = String(item.subtitle || '').trim();
-        const titleWithSubtitle = subtitle ? `${baseTitle} ${subtitle}` : baseTitle;
-        selectedTitle = qty > 1 ? `${titleWithSubtitle} x${qty}` : titleWithSubtitle;
+        const lines = getOrderLines();
+        const titles = lines.map(l => {
+          const baseTitle = String(l.item.title || '').trim();
+          const subtitle = String(l.item.subtitle || '').trim();
+          return subtitle ? `${baseTitle} ${subtitle}` : baseTitle;
+        });
+        if (lines.length > 1) {
+          selectedTitle = titles.join(' + ');
+        } else {
+          selectedTitle = qty > 1 ? `${titles[0]} x${qty}` : titles[0];
+        }
       }
     } catch (_) {}
 
@@ -717,14 +740,15 @@ document.addEventListener('DOMContentLoaded', () => {
         sumOld.textContent = '';
       }
     }
-    if (sumQty) sumQty.textContent = 'Cantidad ' + qty;
+    const nLines = getOrderLines().length;
+    if (sumQty) sumQty.textContent = nLines > 1 ? (nLines + ' pases de nivel') : 'Cantidad ' + qty;
 
     // Puntos que gana esta compra (con sesión iniciada)
     if (sumPts) {
       let ptsTotal = 0;
       try {
         if (allItems && selectedIndex >= 0 && selectedIndex < allItems.length) {
-          ptsTotal = (parseInt(allItems[selectedIndex].points_reward || 0, 10) || 0) * qty;
+          ptsTotal = getOrderLines().reduce((acc, l) => acc + (parseInt(l.item.points_reward || 0, 10) || 0) * l.qty, 0);
         }
       } catch (_) {}
       if (pointsLoggedIn && ptsTotal > 0) {
@@ -917,9 +941,9 @@ document.addEventListener('DOMContentLoaded', () => {
     renderInfo();
     startTimer(30*60);
     if (!isBinancePay && globalBinanceAuto &&allItems.length > 0 && selectedIndex >= 0 && selectedIndex < allItems.length) {
-      const selItem = allItems[selectedIndex];
-      fetch(`/store/item/${selItem.id}/auto-check`).then(r => r.json()).then(data => {
-        if (data && data.ok && data.auto) {
+      // Con varios pases, el modo automático solo se activa si TODOS son automáticos
+      Promise.all(getOrderLines().map(l => fetch(`/store/item/${l.item.id}/auto-check`).then(r => r.json()))).then(list => {
+        if (list.length && list.every(data => data && data.ok && data.auto)) {
           isBinanceAuto = true;
           setupBinanceAutoMode();
         }
@@ -1262,7 +1286,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const payload = {
           store_package_id: gid,
           item_id: item ? item.id : null,
-          items: item ? [{ item_id: item.id, qty: Math.max(1, quantity || 1) }] : [],
+          items: item ? orderEntries() : [],
           amount: totals.amount,
           currency: totals.usedCurrency,
           method: 'binance',
@@ -1379,7 +1403,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const fd = new FormData();
       fd.append('store_package_id', gid);
       if (item) fd.append('item_id', item.id);
-      fd.append('items', JSON.stringify(item ? [{ item_id: item.id, qty: Math.max(1, quantity || 1) }] : []));
+      fd.append('items', JSON.stringify(item ? orderEntries() : []));
       fd.append('amount', amount);
       fd.append('currency', totals.usedCurrency);
       fd.append('method', method);

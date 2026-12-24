@@ -207,6 +207,9 @@
   var qSel = parseInt(qs.get('sel') || '-1', 10);
   var qty = Math.max(1, parseInt(qs.get('q') || '1', 10) || 1);
   var rcCode = (qs.get('rc') || '').trim();
+  // Varios pases de nivel: ?items=<id>,<id>,... (cada uno x1)
+  var qItemIds = (qs.get('items') || '').split(',').map(function (x) { return parseInt(x, 10); })
+    .filter(function (x, i, a) { return !isNaN(x) && x > 0 && a.indexOf(x) === i; });
 
   document.getElementById('mt-qty').textContent = 'Cantidad ' + qty;
 
@@ -242,14 +245,28 @@
     var item = items[qSel];
     if (!item) return;
 
-    var title = String(item.title || '').trim();
-    if (item.subtitle) title += ' ' + String(item.subtitle).trim();
-    if (qty > 1) title += ' x' + qty;
+    // Líneas del pedido: varios pases (x1 cada uno) o el ítem único de siempre
+    var lines = [{ item: item, qty: qty }];
+    if (qItemIds.length > 1) {
+      var multi = qItemIds.map(function (id) {
+        return items.find(function (x) { return Number(x.id) === id; });
+      }).filter(Boolean).map(function (x) { return { item: x, qty: 1 }; });
+      if (multi.length === qItemIds.length) lines = multi;
+    }
+    var titles = lines.map(function (l) {
+      var t = String(l.item.title || '').trim();
+      if (l.item.subtitle) t += ' ' + String(l.item.subtitle).trim();
+      return t;
+    });
+    var title = lines.length > 1 ? titles.join(' + ') : titles[0];
+    if (lines.length === 1 && qty > 1) title += ' x' + qty;
     document.getElementById('mt-pack').textContent = title;
+    if (lines.length > 1) document.getElementById('mt-qty').textContent = lines.length + ' pases de nivel';
 
-    // Mismo cálculo que el checkout: precio × cantidad, descuento solo a 1 unidad
+    // Mismo cálculo que el checkout: suma de líneas, descuento solo a 1 unidad de la primera
     var unitUsd = Number(item.price || 0);
-    var totalUsd = unitUsd * qty;
+    var baseUsd = lines.reduce(function (acc, l) { return acc + Number(l.item.price || 0) * l.qty; }, 0);
+    var totalUsd = baseUsd;
     if (refRes && refRes.ok && refRes.allowed) {
       var frac = Number(refRes.discount || 0);
       if (item.no_discount) frac = 0;
@@ -257,7 +274,7 @@
         var hit = refRes.item_discounts.find(function (x) { return Number(x.item_id) === Number(item.id); });
         if (hit && typeof hit.discount === 'number') frac = Number(hit.discount || 0);
       }
-      if (frac > 0) totalUsd = (unitUsd * qty) - (unitUsd * frac);
+      if (frac > 0) totalUsd = baseUsd - (unitUsd * frac);
     }
 
     var rate = Number((rateRes && rateRes.rate_bsd_per_usd) || 0);

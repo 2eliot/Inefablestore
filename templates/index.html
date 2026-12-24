@@ -940,6 +940,8 @@
         // ============ ESTADO GLOBAL ============
         let currentCategory = 'mobile';        // 'mobile' | 'gift'
         let currentSelectedPkgId = null;       // store_package_id seleccionado
+        // Varios pases de nivel a la vez (mismo juego): ids marcados; selectedItemId es siempre el primero.
+        let selectedPassIds = [];
         let selectedItemId = null;             // game_package (item) seleccionado
         let selectedPkgDirectToPin = false;    // el paquete es gift card (direct_to_pin)?
         let purchaseQuantity = 1;
@@ -1353,7 +1355,7 @@
             // El pase que tocó el cliente se elige solo si su ID lo puede comprar
             if (levelPass.status === 'done' && levelPassWanted != null) {
                 const want = currentItems.find(it => it.id === levelPassWanted);
-                if (want && levelPassAvailable(want)) selectedItemId = want.id;
+                if (want && levelPassAvailable(want) && selectedPassIds.indexOf(want.id) < 0) selectStoreItem(want);
                 if (!levelPassModalOpen) levelPassWanted = null;
             }
             renderSelectedPackages();
@@ -1447,6 +1449,43 @@
             });
             el.addEventListener('change', levelPassRecall);
         });
+
+        // Ítems de la selección: los pases marcados, o el paquete único de siempre.
+        function getSelectedItems() {
+            if (selectedPassIds.length) {
+                const list = selectedPassIds.map(id => currentItems.find(it => it.id === id)).filter(Boolean);
+                if (list.length) return list;
+            }
+            const one = getCurrentItem();
+            return one ? [one] : [];
+        }
+
+        function isPassSelection() {
+            const first = getSelectedItems()[0];
+            return !!(first && first.level_pass != null);
+        }
+
+        // Marca/desmarca un pase (selección múltiple) o elige un paquete normal (selección única).
+        function selectStoreItem(item) {
+            if (item.level_pass != null) {
+                const cur = getCurrentItem();
+                if (!selectedPassIds.length && cur) {
+                    if (cur.level_pass == null) selectedItemId = null;   // suelta el paquete normal
+                    else selectedPassIds = [cur.id];
+                }
+                const pos = selectedPassIds.indexOf(item.id);
+                if (pos >= 0) selectedPassIds.splice(pos, 1); else selectedPassIds.push(item.id);
+                selectedItemId = selectedPassIds.length ? selectedPassIds[0] : null;
+            } else {
+                selectedPassIds = [];
+                selectedItemId = item.id;
+            }
+        }
+
+        function selectionLabel(items) {
+            if (items.length <= 1) return items.length ? items[0].title : '---';
+            return items.length <= 2 ? items.map(it => it.title).join(' + ') : items.length + ' pases de nivel';
+        }
 
         function getCurrentItem() {
             const filtered = currentItems.filter(it => currentSubcat === 'b' ? it.is_subcat_b : !it.is_subcat_b);
@@ -1600,6 +1639,16 @@
             // Filtrar items por subcategoria activa
             const filteredItems = currentItems.filter(it => currentSubcat === 'b' ? it.is_subcat_b : !it.is_subcat_b);
 
+            // Pases marcados: se sueltan los que ya no están o dejaron de estar disponibles
+            // (si otro código cambió selectedItemId, la selección múltiple se descarta)
+            if (selectedPassIds.length) {
+                if (selectedPassIds.indexOf(selectedItemId) !== 0) {
+                    selectedPassIds = [];
+                } else {
+                    selectedPassIds = selectedPassIds.filter(id => filteredItems.some(it => it.id === id && it.level_pass != null && levelPassAvailable(it)));
+                    selectedItemId = selectedPassIds.length ? selectedPassIds[0] : null;
+                }
+            }
             // Si el item seleccionado no esta en los filtrados, limpiar seleccion
             if (selectedItemId && !filteredItems.some(it => it.id === selectedItemId)) {
                 selectedItemId = null;
@@ -1617,7 +1666,7 @@
 
             filteredItems.forEach((item) => {
                 const card = document.createElement('div');
-                card.className = 'st-pack' + (item.id === selectedItemId ? ' on' : '');
+                card.className = 'st-pack' + ((item.id === selectedItemId || selectedPassIds.indexOf(item.id) >= 0) ? ' on' : '');
                 // Pases de nivel: se ven como cualquier paquete; al tocar uno sin revisar
                 // sale la ventana de verificación, y tras revisar los no disponibles quedan opacos.
                 const isLevelPass = item.level_pass != null;
@@ -1636,7 +1685,7 @@
                         levelPassAsk(item);
                         return;
                     }
-                    selectedItemId = item.id;
+                    selectStoreItem(item);
                     renderSelectedPackages();
                     updatePurchaseSummary();
                 };
@@ -1887,6 +1936,7 @@
 
         // ============ RESUMEN DE COMPRA ============
         function changeQuantity(amount) {
+            if (isPassSelection()) return;   // cada pase se compra una sola vez
             purchaseQuantity += amount;
             if (purchaseQuantity < 1) purchaseQuantity = 1;
             if (purchaseQuantity > 10) purchaseQuantity = 10;
@@ -1909,7 +1959,18 @@
 
         function updatePurchaseSummary() {
             const pkg = getCurrentPackage();
-            const item = getCurrentItem();
+            const selItems = getSelectedItems();
+            const item = selItems[0] || null;
+            const multiPass = selItems.length > 1;
+            // Con pases la cantidad queda fija en 1: se oculta el +/-
+            const passSel = !!(item && item.level_pass != null);
+            if (passSel && purchaseQuantity !== 1) {
+                purchaseQuantity = 1;
+                document.getElementById('summary-quantity-val').innerText = '1';
+                const mq = document.getElementById('mob-qty');
+                if (mq) mq.innerText = '1';
+            }
+            document.querySelectorAll('.st-qty, .st-mob-qty').forEach(function(el) { el.style.display = passSel ? 'none' : ''; });
 
             const idInputEl = document.getElementById('id-verification-input');
             const idVal = idInputEl ? idInputEl.value.trim() : '';
@@ -1939,14 +2000,15 @@
                 badge.innerText = pkgShort(pkg.name);
             }
 
-            let itemName = item.title;
-            if (item.subtitle) itemName += ' (' + item.subtitle + ')';
+            let itemName = multiPass ? selectionLabel(selItems) : item.title;
+            if (!multiPass && item.subtitle) itemName += ' (' + item.subtitle + ')';
             document.getElementById('summary-item-name').innerText = itemName;
             document.getElementById('summary-game-name').innerText = pkg.name;
 
             // Precio desde el admin (item.price en USD)
+            // (con varios pases: suma de todos; el descuento va a un solo pase, el primero)
             const basePriceUSD = parseFloat(item.price || 0);
-            const subUSD = basePriceUSD * purchaseQuantity;
+            const subUSD = selItems.reduce((acc, it) => acc + parseFloat(it.price || 0), 0) * (multiPass ? 1 : purchaseQuantity);
             let totalUSD = subUSD;
 
             // Descuento solo se aplica al PRIMER combo, no a todos
@@ -1996,8 +2058,8 @@
             const mobBadge2 = document.getElementById('mob-item-badge');
             const mobGame2 = document.getElementById('mob-game-name');
             const mobPrice2 = document.getElementById('mob-price');
-            if (mobItem2) mobItem2.innerText = item.title;
-            if (mobBadge2) mobBadge2.innerText = item.subtitle || item.sticker || '';
+            if (mobItem2) mobItem2.innerText = multiPass ? selectionLabel(selItems) : item.title;
+            if (mobBadge2) mobBadge2.innerText = multiPass ? '' : (item.subtitle || item.sticker || '');
             if (mobGame2) mobGame2.innerText = pkg.name;
             if (mobPrice2) {
                 mobPrice2.innerText = (exchangeRateBs > 0)
@@ -2028,14 +2090,16 @@
 
         function goToCheckout() {
             const pkg = getCurrentPackage();
-            const item = getCurrentItem();
+            const selItems = getSelectedItems();
+            const item = selItems[0] || null;
 
             if (!item) {
                 showToast("Por favor, selecciona un paquete.", true);
                 return;
             }
-            if (!levelPassAvailable(item)) {
-                levelPassAsk(item);
+            const notAvail = selItems.find(it => !levelPassAvailable(it));
+            if (notAvail) {
+                levelPassAsk(notAvail);
                 return;
             }
             if (item.level_pass != null && purchaseQuantity > 1) {
@@ -2071,7 +2135,9 @@
             // Build query params for the payment-method page
             const params = new URLSearchParams();
             params.set('sel', itemIndex >= 0 ? itemIndex : 0);
-            params.set('q', purchaseQuantity);
+            params.set('q', selItems.length > 1 ? 1 : purchaseQuantity);
+            // Varios pases de nivel en una sola orden (sel = el primero)
+            if (selItems.length > 1) params.set('items', selItems.map(it => it.id).join(','));
 
             // Player ID and nickname for mobile games
             if (currentCategory === 'mobile' && !selectedPkgDirectToPin) {
