@@ -196,6 +196,14 @@ def init_staff(app, db, store):
     def _err(message, status=400, **extra):
         return jsonify({"ok": False, "error": message, **extra}), status
 
+    def _verificar_id() -> bool:
+        """Ajuste `staff_verificar_id` ('0' = la app de vendedores recarga sin verificar el ID del jugador; p. ej.
+        cuando el verificador está caído, 25-dic-2026). Por defecto se verifica."""
+        try:
+            return (F("get_config_value")("staff_verificar_id", "1") or "1").strip() != "0"
+        except Exception:
+            return True
+
     def _token_hash(token: str) -> str:
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -466,7 +474,7 @@ def init_staff(app, db, store):
                 "id": pkg.id, "name": pkg.name, "image": pkg.image_path or "", "category": pkg.category or "",
                 "needs_id": needs_id,
                 "requires_zone": bool(F("_package_effective_requires_zone")(pkg.id)),
-                "has_verification": bool(F("_package_has_verification")(pkg.id)),
+                "has_verification": bool(F("_package_has_verification")(pkg.id)) and _verificar_id(),
                 "label_a": pkg.subcat_label_a or "", "label_b": pkg.subcat_label_b or "",
                 "items": out_items,
             })
@@ -884,7 +892,7 @@ def init_staff(app, db, store):
         if needs_id and F("_package_effective_requires_zone")(pkg.id) and not customer_zone:
             return _err("Este juego necesita la zona (Zone ID)")
         nick = ""
-        if needs_id:
+        if needs_id and _verificar_id():
             estado, nick = F("_server_verify_player")(pkg.id, customer_id, customer_zone)
             if estado == "not_found":
                 return _err("ID no encontrado en el juego", 400, code="id_invalido")
