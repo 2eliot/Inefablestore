@@ -5763,6 +5763,21 @@ def _pabilo_get_payment_state(order_obj):
 
 def _pabilo_set_payment_state(order_obj, payment_state: dict):
     state = _load_order_automation_state(order_obj)
+    # La copia en memoria puede ser de antes de que otro proceso empezara la
+    # recarga automática: si se guarda tal cual, borra la lista de recargas
+    # («units») y las que faltan nunca se envían (orden #4687, 25-dic-2026:
+    # 4 pases, solo salió el primero). Lo que falte aquí se toma de la base.
+    try:
+        with db.session.no_autoflush:
+            raw = db.session.execute(
+                db.text("SELECT automation_json FROM orders WHERE id = :oid"), {"oid": order_obj.id}
+            ).scalar()
+        latest = json.loads(raw or "{}")
+        if isinstance(latest, dict):
+            for key, value in latest.items():
+                state.setdefault(key, value)
+    except Exception:
+        pass
     state["payment_verify"] = payment_state or {}
     _save_order_automation_state(order_obj, state)
 
