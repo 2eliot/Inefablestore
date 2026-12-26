@@ -236,7 +236,7 @@ html = r'''<!doctype html>
                     </p>
                 </div>
                 <div>
-                    <a href="https://wa.me/584125712917" target="_blank" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-950/20 border border-emerald-500/30 text-emerald-400 font-bold hover:bg-emerald-500/10 transition-all text-xs">
+                    <a href="https://wa.me/19282189295" target="_blank" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-950/20 border border-emerald-500/30 text-emerald-400 font-bold hover:bg-emerald-500/10 transition-all text-xs">
                         <i class="fa-brands fa-whatsapp text-lg"></i> CONTACTAR POR WHATSAPP
                     </a>
                 </div>

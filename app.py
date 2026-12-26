@@ -14155,7 +14155,7 @@ def store_checkout(gid: int):
             pass
     logo_url = get_config_value("logo_path", "")
     site_name = get_config_value("site_name", "InefableStore")
-    whatsapp_url = get_config_value("whatsapp_url", "https://api.whatsapp.com/send?phone=%2B584125712917")
+    whatsapp_url = get_config_value("whatsapp_url", "https://api.whatsapp.com/send?phone=%2B19282189295")
     return render_template(
         "checkout.html",
         profile_email=profile_email,
@@ -14244,7 +14244,7 @@ def thanks_order(oid: int):
             points_earned = _order_points_total(order_obj)
         except Exception:
             points_earned = 0
-    whatsapp_url = get_config_value("whatsapp_url", "https://api.whatsapp.com/send?phone=%2B584125712917")
+    whatsapp_url = get_config_value("whatsapp_url", "https://api.whatsapp.com/send?phone=%2B19282189295")
     return render_template(
         "thanks.html",
         order_id=oid,
