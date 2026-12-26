@@ -314,6 +314,21 @@ def init_level_pass(app, db, g):
         """
         if not enabled_for(gid):
             return None
+        # Multi-ID: cada entrada puede traer su "customer_id"; se valida cada grupo
+        # contra su propio ID (las entradas sin ID usan `player_id`).
+        groups = {}
+        for entry in entries or []:
+            own = str((entry or {}).get("customer_id") or "").strip() if isinstance(entry, dict) else ""
+            groups.setdefault(own or str(player_id or "").strip(), []).append(entry)
+        if groups:
+            for group_id, group_entries in groups.items():
+                error = _order_error_one(gid, group_id, group_entries, exclude_order_id)
+                if error:
+                    return error
+            return None
+        return _order_error_one(gid, player_id, entries, exclude_order_id)  # sin entradas
+
+    def _order_error_one(gid, player_id, entries, exclude_order_id=None):
         wanted = {}
         for entry in entries or []:
             try:
@@ -343,7 +358,9 @@ def init_level_pass(app, db, g):
         since = datetime.utcnow() - timedelta(hours=OPEN_ORDER_HOURS)
         item_ids = {wanted[("item", level)]: level for level in levels}
         open_orders = Order.query.filter(
-            Order.customer_id == player_id, Order.status.in_(("pending", "approved")),
+            db.or_(Order.customer_id == player_id,
+                   Order.items_json.like(f'%"customer_id": "{player_id}"%')),
+            Order.status.in_(("pending", "approved")),
             Order.created_at > since).all()
         for other in open_orders:
             if exclude_order_id and other.id == exclude_order_id:
@@ -368,22 +385,25 @@ def init_level_pass(app, db, g):
         try:
             if not enabled_for(getattr(order_obj, "store_package_id", 0)):
                 return
-            done = set()
+            order_pid = str(getattr(order_obj, "customer_id", "") or "").strip()
+            done_by_player = {}
             for unit in units or []:
                 if str(unit.get("status") or "") != "completed":
                     continue
                 level = item_level_for(GamePackageItem.query.get(int(unit.get("store_item_id") or 0)))
                 if level is not None:
-                    done.add(level)
-            player_id = str(getattr(order_obj, "customer_id", "") or "").strip()
-            if not done or not player_id:
-                return
-            row = LevelPassCheck.query.filter_by(player_id=player_id).first()
-            if row is None:
-                return
-            left = [level for level in _from_csv(row.levels) if level not in done]
-            if _csv(left) != (row.levels or ""):
-                row.levels = _csv(left)   # se guarda con el commit de la orden
+                    # Multi-ID: cada unidad descuenta del ID de su jugador.
+                    pid = str(unit.get("player_id") or "").strip() or order_pid
+                    done_by_player.setdefault(pid, set()).add(level)
+            for player_id, done in done_by_player.items():
+                if not done or not player_id:
+                    continue
+                row = LevelPassCheck.query.filter_by(player_id=player_id).first()
+                if row is None:
+                    continue
+                left = [level for level in _from_csv(row.levels) if level not in done]
+                if _csv(left) != (row.levels or ""):
+                    row.levels = _csv(left)   # se guarda con el commit de la orden
         except Exception as exc:
             try:
                 app.logger.warning("level_pass consume_units: %s", exc)

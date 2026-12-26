@@ -3743,6 +3743,20 @@ window.refreshGallery = refreshGallery;
       const diam = itemsArr.length
         ? itemsArr.map(it => `${parseInt(it.qty||1,10)}x ${fixMb(it.title||'')}`).join(' · ')
         : ((qtyTotal > 1 ? `${qtyTotal}x ` : '') + (fixMb(o.item_title) || ''));
+      // Multi-ID: si los ítems llevan distintos IDs de jugador, se listan por ID.
+      let multiIdText = '';
+      if (itemsArr.length) {
+        const byId = new Map();
+        itemsArr.forEach(it => {
+          const k = String(it.customer_id || o.customer_id || '-') + (it.customer_zone ? '/' + it.customer_zone : (it.customer_id ? '' : (o.customer_zone ? '/' + o.customer_zone : '')));
+          const lines = byId.get(k) || [];
+          lines.push(`${parseInt(it.qty||1,10)}× ${fixMb(it.title||'')}`);
+          byId.set(k, lines);
+        });
+        if (byId.size > 1) {
+          multiIdText = Array.from(byId.entries()).map(([k, v]) => `ID ${k}: ${v.join(', ')}`).join(' · ');
+        }
+      }
       const amountDisp = formatOrderAmount(o.amount, o.currency);
       const affiliateTag = o.affiliate_code ? ` <span class="aff-code">(${fixMb(o.affiliate_code)})</span>` : '';
       const statusIcon = rechargeFailed ? 'Recarga fallida' : o.status === 'approved' ? 'Aprobado' : o.status === 'rejected' ? 'Rechazado' : o.status === 'delivered' ? 'Entregado' : 'Pendiente';
@@ -3758,6 +3772,7 @@ window.refreshGallery = refreshGallery;
           <div class="box-left">
             <div class="game-name">${gameName} <span class="state ${statusClass}">${statusIcon}</span>${String(o.name || '').includes('ORDEN IA') ? ' <span class="state" title="Orden creada por Flop IA" style="background:rgba(62,224,127,.15);color:#3ee07f;border:1px solid rgba(62,224,127,.45);">🤖 IA</span>' : ''}</div>
             <div class="package-name">${diam || ''}</div>
+            ${multiIdText ? `<div class="package-name" style="color:#fcd34d;font-size:12px;">Varios IDs · ${multiIdText}</div>` : ''}
             ${playerNick && playerNick !== (o.name||'').trim() && playerNick !== (o.email||'').trim() ? `<div class="package-name" style="color:#86efac;font-size:12px;">👤 ${playerNick}</div>` : ''}
             ${autoSummaryText ? `<div class="package-name" style="color:#93c5fd;font-size:12px;">${autoSummaryText}</div>` : ''}
             ${pabiloStateText ? `<div class="package-name" style="color:${pabiloStateColor};font-size:12px;">${pabiloStateText}</div>` : ''}

@@ -3105,6 +3105,7 @@ def build_admin_new_order_email(o: 'Order', pkg: 'StorePackage', it: 'GamePackag
 {_email_detail_row('Email cliente', o.email or 'N/A')}
 {_email_detail_row('Telefono', o.phone or 'N/A')}
 {_email_detail_row('ID Jugador', o.customer_id or 'N/A') if o.customer_id else ''}
+{_email_detail_row('Varios IDs', _order_players_text(o)) if _order_players_text(o) else ''}
 {_email_detail_row('Nickname', o.customer_name or 'N/A') if o.customer_name else ''}
 {_email_detail_row('Zona ID', o.customer_zone) if o.customer_zone else ''}
 {_email_detail_row('Codigo afiliado', o.special_code) if o.special_code else ''}
@@ -3962,7 +3963,7 @@ def _dispatch_game_script_unit(unit, order_obj, remote_meta):
         }
 
     payload = {
-        "roleId": str(order_obj.customer_id or "").strip(),
+        "roleId": _unit_player(unit, order_obj)[0],
         "packageKey": package_key,
         "requestId": str(unit.get("external_order_id") or "").strip(),
     }
@@ -7658,6 +7659,50 @@ def _thanks_progress_payload(order_obj):
     }
 
 
+def _unit_player(unit, order_obj):
+    """(ID, zona) del jugador de una unidad; sin dato propio usa el de la orden."""
+    if isinstance(unit, dict) and str(unit.get("player_id") or "").strip():
+        return (str(unit.get("player_id") or "").strip(),
+                str(unit.get("player_zone") or "").strip())
+    return (str(getattr(order_obj, "customer_id", "") or "").strip(),
+            str(getattr(order_obj, "customer_zone", "") or "").strip())
+
+
+def _order_player_groups(order_obj):
+    """[(ID, zona, [entradas])] en orden de aparición; las entradas sin ID propio
+    van con el ID de la orden. Con un solo ID devuelve un único grupo."""
+    groups = []
+    index = {}
+    for entry in _get_order_item_entries(order_obj):
+        if entry.get("customer_id"):
+            pid, zone = entry["customer_id"], entry.get("customer_zone") or ""
+        else:
+            pid = str(getattr(order_obj, "customer_id", "") or "").strip()
+            zone = str(getattr(order_obj, "customer_zone", "") or "").strip()
+        key = (pid, zone)
+        if key not in index:
+            index[key] = len(groups)
+            groups.append((pid, zone, []))
+        groups[index[key]][2].append(entry)
+    return groups
+
+
+def _order_players_text(order_obj):
+    """Texto 'ID 123: 2× 100 · ID 456: 1× 520' si la orden lleva varios IDs; si no, ''."""
+    groups = _order_player_groups(order_obj)
+    if len(groups) < 2:
+        return ""
+    parts = []
+    for pid, zone, ents in groups:
+        label = f"ID {pid}" + (f"/{zone}" if zone else "")
+        items = ", ".join(
+            f"{max(int(e.get('qty') or 1), 1)}× {e.get('title') or ('#' + str(e.get('item_id')))}"
+            for e in ents
+        )
+        parts.append(f"{label}: {items}")
+    return " · ".join(parts)
+
+
 def _get_order_item_entries(order_obj):
     entries = []
     try:
@@ -7674,12 +7719,19 @@ def _get_order_item_entries(order_obj):
                     qty = max(int(ent.get("qty") or 1), 1)
                 except Exception:
                     qty = 1
-                entries.append({
+                entry = {
                     "entry_index": entry_index,
                     "item_id": item_id,
                     "qty": qty,
                     "title": str(ent.get("title") or "").strip(),
-                })
+                }
+                # Multi-ID: una orden puede llevar recargas para varios jugadores.
+                entry_cid = str(ent.get("customer_id") or "").strip()
+                if entry_cid:
+                    entry["customer_id"] = entry_cid
+                    entry["customer_zone"] = str(ent.get("customer_zone") or "").strip()
+                    entry["player_nick"] = str(ent.get("player_nick") or "").strip()
+                entries.append(entry)
     except Exception:
         entries = []
     if entries:
@@ -7769,8 +7821,16 @@ def _build_order_auto_recharge_units(order_obj, automation_state=None):
         # Package-level direct_to_pin is a fallback when mapping doesn't have it
         is_direct_pin = bool(getattr(mapping, "direct_to_pin", False)) or pkg_direct_pin_by_item.get(store_item_id, False)
         qty = max(int(entry.get("qty") or 1), 1)
+        # El ID de la entrada manda sobre lo guardado y sobre el de la orden.
+        if entry.get("customer_id"):
+            unit_pid, unit_zone = entry["customer_id"], entry.get("customer_zone") or ""
+        else:
+            unit_pid = str(order_obj.customer_id or "").strip()
+            unit_zone = str(order_obj.customer_zone or "").strip()
         for repeat_index in range(1, qty + 1):
             planned_units.append({
+                "player_id": unit_pid,
+                "player_zone": unit_zone,
                 "unit_key": f"{entry.get('entry_index')}:{entry.get('item_id')}:{repeat_index}",
                 "entry_index": int(entry.get("entry_index") or 0),
                 "repeat_index": repeat_index,
@@ -7806,6 +7866,8 @@ def _build_order_auto_recharge_units(order_obj, automation_state=None):
             "entry_index": planned["entry_index"],
             "repeat_index": planned["repeat_index"],
             "store_item_id": planned["store_item_id"],
+            "player_id": planned.get("player_id") or "",
+            "player_zone": planned.get("player_zone") or "",
             "title": planned["title"],
             "remote_product_id": planned["remote_product_id"],
             "remote_package_id": planned["remote_package_id"],
@@ -8396,7 +8458,6 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
     needs_connection_api = any(_unit_delivery_source(unit) == "connection_api_pin" for unit in units)
     has_non_pin_units = any(not bool(unit.get("direct_to_pin")) for unit in units)
     webb_url, webb_api_key, _, _ = _revendedores_env()
-    player_id = (order_obj.customer_id or "").strip()
     if needs_revendedores and (not webb_url or not webb_api_key):
         state["error"] = "Falta configurar REVENDEDORES_BASE_URL y REVENDEDORES_API_KEY"
         state["pending_verification"] = False
@@ -8425,7 +8486,10 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
             "pending_verification": False,
             "order_id": order_obj.id,
         }
-    if has_non_pin_units and not player_id:
+    if has_non_pin_units and any(
+        (not bool(unit.get("direct_to_pin"))) and not _unit_player(unit, order_obj)[0]
+        for unit in units
+    ):
         state["error"] = "No se encontró ID de jugador para recarga automática"
         state["pending_verification"] = False
         order_obj.status = "approved"
@@ -8467,7 +8531,8 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
         unit["last_provider"] = _unit_delivery_source(unit)
         # For direct_to_pin units without a real player_id, use a placeholder so
         # Revendedores API accepts the request (it requires player_id as a string).
-        effective_player_id = player_id
+        unit_player_id, unit_player_zone = _unit_player(unit, order_obj)
+        effective_player_id = unit_player_id
         if bool(unit.get("direct_to_pin")) and not effective_player_id:
             effective_player_id = f"PINGIFT-{order_obj.id}"
         legacy_payload = {
@@ -8476,7 +8541,7 @@ def _dispatch_order_auto_recharges_locked(order_obj, *, binance_auto=False):
             "player_id": effective_player_id,
             "external_order_id": unit.get("external_order_id"),
         }
-        order_zone = (order_obj.customer_zone or "").strip()
+        order_zone = unit_player_zone
         if order_zone:
             legacy_payload["player_id2"] = order_zone
 
@@ -14757,6 +14822,33 @@ def webhook_binance_pay():
     return ok_resp
 
 
+def _parse_raw_order_items(raw_items):
+    if isinstance(raw_items, str):
+        try:
+            raw_items = json.loads(raw_items)
+        except Exception:
+            return []
+    return raw_items if isinstance(raw_items, list) else []
+
+
+def _entry_player_fields(ent):
+    """(ID, zona, error) opcionales de una entrada de `items` (multi-ID).
+    Mismo formato que customer_id / customer_zone de la orden: solo dígitos."""
+    if not isinstance(ent, dict):
+        return "", "", None
+    cid = str(ent.get("customer_id") or "").strip()
+    zone = str(ent.get("customer_zone") or "").strip()
+    if cid and not cid.isdigit():
+        return "", "", "El ID de jugador de cada ítem debe ser numérico"
+    if zone and not zone.isdigit():
+        return "", "", "La Zona ID de cada ítem debe ser numérica"
+    if zone and not cid:
+        return "", "", "Un ítem trae Zona ID sin ID de jugador"
+    if len(cid) > 120 or len(zone) > 120:
+        return "", "", "ID de jugador demasiado largo en un ítem"
+    return cid, zone, None
+
+
 @app.route("/orders", methods=["POST"])
 def create_order():
     try:
@@ -14899,6 +14991,18 @@ def create_order():
         if not email:
             return jsonify({"ok": False, "error": "Correo requerido"}), 400
 
+        # Multi-ID: cada ítem puede traer su propio customer_id / customer_zone.
+        # Se validan aquí (400 claro); si la orden no trae ID propio, toma el del primer ítem.
+        _extra_players = {}
+        for _pe in _parse_raw_order_items(data.get("items")):
+            _pcid, _pzone, _perr = _entry_player_fields(_pe)
+            if _perr:
+                return jsonify({"ok": False, "error": _perr}), 400
+            if _pcid:
+                _extra_players[(_pcid, _pzone)] = None
+        if _extra_players and not customer_id:
+            customer_id, customer_zone = next(iter(_extra_players))
+
         if customer_id and not customer_id.isdigit():
             return jsonify({"ok": False, "error": "El ID de jugador debe ser numérico"}), 400
 
@@ -14937,6 +15041,27 @@ def create_order():
                     return jsonify({"ok": False, "error": "Este ID de jugador está bloqueado. Contacta soporte"}), 403
         except Exception:
             pass
+
+        # Multi-ID: los demás IDs pasan por la misma verificación y lista de bloqueo.
+        for (_xcid, _xzone) in list(_extra_players):
+            if _xcid == customer_id and _xzone == customer_zone:
+                _extra_players[(_xcid, _xzone)] = verified_nick
+                continue
+            _x_estado, _x_nick = _server_verify_player(gid, _xcid, _xzone)
+            if _x_estado != "skip":
+                _x_error = _verified_player_error(_x_estado)
+                if _x_error:
+                    return _x_error
+                _extra_players[(_xcid, _xzone)] = _x_nick
+            try:
+                _xblk = BlockedCustomer.query.filter(
+                    db.func.lower(BlockedCustomer.customer_id) == _xcid.lower(),
+                    BlockedCustomer.active == True
+                ).first()
+            except Exception:
+                _xblk = None
+            if _xblk:
+                return jsonify({"ok": False, "error": f"El ID de jugador {_xcid} está bloqueado. Contacta soporte"}), 403
 
         if not use_binance_pay:
             reference_ok, reference_or_error = _validate_reference_input(method, reference)
@@ -15074,12 +15199,21 @@ def create_order():
                     gi = GamePackageItem.query.get(iid)
                     if not gi:
                         continue
+                    _before_len = len(items_list)
                     discount_used_now, line_total_raw = _append_order_item(
                         items_list,
                         gi,
                         qty,
                         apply_single_discount=bool(discount_fraction and not discount_already_applied),
                     )
+                    _ecid, _ezone, _ = _entry_player_fields(it_entry)
+                    if _ecid:
+                        for _new_ent in items_list[_before_len:]:
+                            _new_ent["customer_id"] = _ecid
+                            _new_ent["customer_zone"] = _ezone
+                            _enick = _extra_players.get((_ecid, _ezone)) or ""
+                            if _enick:
+                                _new_ent["player_nick"] = _enick
                     order_total_usd_raw += float(line_total_raw or 0.0)
                     discount_already_applied = discount_already_applied or discount_used_now
             if (not items_list) and item_id:
@@ -15102,7 +15236,7 @@ def create_order():
             _lp_entries = json.loads(o.items_json or "[]") or [{"item_id": item_id, "qty": 1}]
         except Exception:
             _lp_entries = [{"item_id": item_id, "qty": 1}]
-        _lp_error = _level_pass["order_error"](gid, customer_id, _lp_entries)
+        _lp_error = _level_pass["order_error"](gid, customer_id, _lp_entries)  # agrupa por customer_id de cada entrada
         if _lp_error:
             return jsonify({"ok": False, "error": _lp_error}), 400
         canonical_amount = amount_from_usd(order_total_usd_raw, currency)
