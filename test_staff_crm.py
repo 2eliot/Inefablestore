@@ -85,6 +85,35 @@ class CrmTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][4], {"telefono": "584121234567"})
         self.assertEqual(self.calls[-1][5], 30)
 
+    def test_vincular_qr(self):
+        png = "data:image/png;base64,AAAA"
+        self.reply = lambda *a: (200, "application/json", json.dumps({"id": "qr-0123456789ab", "qr_png": png, "qr": "TXT"}).encode())
+        self.assertEqual(self.c.post("/staff/api/crm/numeros", json={"modo": "qr"}, headers=self.login(2)).status_code, 403)
+        adm = self.login(1)
+        r = self.c.post("/staff/api/crm/numeros", json={"modo": "qr"}, headers=adm).get_json()
+        self.assertEqual((r["id"], r["qr_png"], r["qr"]), ("qr-0123456789ab", png, "TXT"))
+        self.assertEqual(self.calls[-1][4], {"modo": "qr"})
+        self.assertEqual(self.calls[-1][5], 30)
+        # un png que no sea data:image/png se descarta
+        self.reply = lambda *a: (200, "application/json", b'{"id":"qr-0123456789ab","qr_png":"javascript:x"}')
+        self.assertIsNone(self.c.post("/staff/api/crm/numeros", json={"modo": "qr"}, headers=adm).get_json()["qr_png"])
+
+    def test_qr_estado(self):
+        url = "/staff/api/crm/numeros/qr-0123456789ab/qr"
+        self.assertEqual(self.c.get(url, headers=self.login(2)).status_code, 403)
+        adm = self.login(1)
+        self.reply = lambda *a: (200, "application/json", b'{"estado":"vinculando","qr_png":"data:image/png;base64,BB","qr":"T","telefono":null}')
+        r = self.c.get(url, headers=adm).get_json()
+        self.assertEqual((r["estado"], r["qr_png"], r["telefono"]), ("vinculando", "data:image/png;base64,BB", None))
+        self.assertEqual(self.calls[-1][:2], ("GET", self.calls[-1][1]))
+        self.assertTrue(self.calls[-1][1].endswith("/crm/numeros/qr-0123456789ab/qr"))
+        self.reply = lambda *a: (200, "application/json", b'{"estado":"conectado","telefono":"584121234567"}')
+        r = self.c.get(url, headers=adm).get_json()
+        self.assertEqual((r["estado"], r["telefono"], r["qr_png"]), ("conectado", "584121234567", None))
+        self.assertEqual(self.c.get("/staff/api/crm/numeros/a%20b/qr", headers=adm).status_code in (400, 404), True)
+        self.reply = lambda *a: (404, "application/json", b'{"error":{"message":"x"}}')
+        self.assertGreaterEqual(self.c.get(url, headers=adm).status_code, 400)
+
     def test_enviar_valida_y_pone_autor(self):
         ander = self.login(2)
         self.reply = lambda *a: (200, "application/json", b'{"id":"m1"}')

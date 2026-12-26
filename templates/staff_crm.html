@@ -279,7 +279,7 @@ function fillFilter(){
   s.value=cur;
 }
 function modal(build){var sh=$("sheet");sh.textContent="";build(sh);show("modal",true)}
-function closeModal(){show("modal",false);$("sheet").textContent=""}
+function closeModal(){if(typeof stopQr==="function")stopQr();show("modal",false);$("sheet").textContent=""}
 $("modal").onclick=function(e){if(e.target===$("modal")&&!$("sheet").dataset.lock)closeModal()};
 
 function confirmDelete(n){
@@ -294,30 +294,73 @@ function confirmDelete(n){
     r.appendChild(no);r.appendChild(yes);sh.appendChild(r);
   });
 }
-$("addnum").onclick=function(){
+var qrTimer=null;
+function stopQr(){if(qrTimer){clearTimeout(qrTimer);qrTimer=null}}
+function addNumero(){
+  stopQr();
   modal(function(sh){
     sh.appendChild(el("h3",null,"Vincular número"));
-    var i=el("input");i.type="tel";i.inputMode="numeric";i.placeholder="Con código de país, ej. 584121234567";sh.appendChild(i);
-    var e=el("div","msg hidden");sh.appendChild(e);
-    var r=el("div","row"),no=el("button","btn","Cerrar"),go=el("button","btn ok","Pedir código");
-    no.onclick=function(){closeModal();loadNumeros()};
-    go.onclick=function(){
-      var t=i.value.replace(/\D/g,"");
-      if(t.length<8||t.length>15){e.textContent="Escribe el número con código de país, solo dígitos.";e.classList.remove("hidden");return}
-      go.disabled=true;go.textContent="Pidiendo código…";e.classList.add("hidden");
-      api("crm/numeros",{method:"POST",body:{telefono:t}}).then(function(j){
-        sh.textContent="";
-        sh.appendChild(el("h3",null,"Código de vinculación"));
-        sh.appendChild(el("div","code",j.codigo||"—"));
-        var ol=el("ol","how");
-        ["Abre WhatsApp en el teléfono de ese número.","Ve a Dispositivos vinculados.","Toca «Vincular con número de teléfono».","Escribe el código de arriba."].forEach(function(t){ol.appendChild(el("li",null,t))});
-        sh.appendChild(ol);
-        var r2=el("div","row"),ok=el("button","btn ok","Listo");ok.onclick=function(){closeModal();loadNumeros()};r2.appendChild(ok);sh.appendChild(r2);
-      }).catch(function(x){go.disabled=false;go.textContent="Pedir código";e.textContent=x.message;e.classList.remove("hidden")});
-    };
-    r.appendChild(no);r.appendChild(go);sh.appendChild(r);setTimeout(function(){i.focus()},50);
+    var r=el("div","row"),qr=el("button","btn ok","Escanear QR"),cod=el("button","btn","Con código"),no=el("button","btn","Cerrar");
+    qr.onclick=vincularQr;cod.onclick=vincularCodigo;no.onclick=function(){stopQr();closeModal();loadNumeros()};
+    r.appendChild(qr);r.appendChild(cod);r.appendChild(no);sh.appendChild(r);
   });
-};
+}
+function vincularQr(){
+  var sh=$("sheet");sh.textContent="";
+  sh.appendChild(el("h3",null,"Escanea este QR"));
+  var e=el("div","msg hidden"),img=el("img"),st=el("p",null,"Pidiendo el QR…");
+  img.alt="QR de vinculación";img.style.cssText="display:block;margin:8px auto;width:min(80vw,320px);background:#fff;border-radius:8px";img.className="hidden";
+  sh.appendChild(img);sh.appendChild(st);sh.appendChild(e);
+  var ol=el("ol","how");
+  ["Abre WhatsApp en el teléfono de ese número.","Ve a Ajustes > Dispositivos vinculados.","Toca «Vincular un dispositivo».","Apunta la cámara a este QR."].forEach(function(t){ol.appendChild(el("li",null,t))});
+  sh.appendChild(ol);
+  var r=el("div","row"),back=el("button","btn","Cerrar");
+  back.onclick=function(){stopQr();closeModal();loadNumeros()};r.appendChild(back);sh.appendChild(r);
+  function fail(x){stopQr();st.textContent="";e.textContent=x.message;e.classList.remove("hidden")}
+  function pintar(j){if(j.qr_png){img.src=j.qr_png;img.classList.remove("hidden")}}
+  function poll(id){
+    qrTimer=setTimeout(function(){
+      api("crm/numeros/"+enc(id)+"/qr").then(function(j){
+        if(!$("sheet").contains(st))return;
+        if(j.estado==="conectado"){
+          stopQr();img.classList.add("hidden");ol.remove();
+          st.textContent="Conectado ✅ "+(j.telefono?mask(j.telefono):"");st.style.cssText="font-size:20px;text-align:center;font-weight:700";
+          loadNumeros();return;
+        }
+        if(j.estado==="cerrado"){stopQr();img.classList.add("hidden");st.textContent="El QR caducó. Cierra y vuelve a pedirlo.";return}
+        pintar(j);poll(id);
+      }).catch(function(x){if($("sheet").contains(st))fail(x)});
+    },3000);
+  }
+  api("crm/numeros",{method:"POST",body:{modo:"qr"}}).then(function(j){
+    if(!j.id||!j.qr_png)throw new Error("No llegó el QR. Inténtalo de nuevo.");
+    pintar(j);st.textContent="Esperando que lo escanees…";poll(j.id);
+  }).catch(fail);
+}
+function vincularCodigo(){
+  var sh=$("sheet");sh.textContent="";
+  sh.appendChild(el("h3",null,"Vincular con código"));
+  var i=el("input");i.type="tel";i.inputMode="numeric";i.placeholder="Con código de país, ej. 584121234567";sh.appendChild(i);
+  var e=el("div","msg hidden");sh.appendChild(e);
+  var r=el("div","row"),no=el("button","btn","Cerrar"),go=el("button","btn ok","Pedir código");
+  no.onclick=function(){closeModal();loadNumeros()};
+  go.onclick=function(){
+    var t=i.value.replace(/\D/g,"");
+    if(t.length<8||t.length>15){e.textContent="Escribe el número con código de país, solo dígitos.";e.classList.remove("hidden");return}
+    go.disabled=true;go.textContent="Pidiendo código…";e.classList.add("hidden");
+    api("crm/numeros",{method:"POST",body:{telefono:t}}).then(function(j){
+      sh.textContent="";
+      sh.appendChild(el("h3",null,"Código de vinculación"));
+      sh.appendChild(el("div","code",j.codigo||"—"));
+      var ol=el("ol","how");
+      ["Abre WhatsApp en el teléfono de ese número.","Ve a Dispositivos vinculados.","Toca «Vincular con número de teléfono».","Escribe el código de arriba."].forEach(function(t){ol.appendChild(el("li",null,t))});
+      sh.appendChild(ol);
+      var r2=el("div","row"),ok=el("button","btn ok","Listo");ok.onclick=function(){closeModal();loadNumeros()};r2.appendChild(ok);sh.appendChild(r2);
+    }).catch(function(x){go.disabled=false;go.textContent="Pedir código";e.textContent=x.message;e.classList.remove("hidden")});
+  };
+  r.appendChild(no);r.appendChild(go);sh.appendChild(r);setTimeout(function(){i.focus()},50);
+}
+$("addnum").onclick=addNumero;
 
 /* ---------- ajustes ---------- */
 function loadConfig(){

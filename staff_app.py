@@ -1390,6 +1390,12 @@ def init_staff(app, db, store):
     @crm_route("/staff/api/crm/numeros", ["POST"], admin=True)
     def numeros_vincular():
         data = request.get_json(silent=True) or {}
+        if data.get("modo") == "qr":
+            bad, res = _crm_call("puente", "POST", "/crm/numeros", body={"modo": "qr"}, timeout=CRM_LINK_TIMEOUT_S)
+            if bad:
+                return bad
+            crm_log.info("CRM vincular por QR por %s", flask_g.staff.name)
+            return jsonify({"ok": True, "id": _crm_id(res.get("id") if isinstance(res, dict) else None), **_crm_qr_fields(res)})
         tel = _digits(data.get("telefono"))
         if not (8 <= len(tel) <= 15):
             return _err("Escribe el número con código de país, solo dígitos (ej. 58412…)")
@@ -1399,6 +1405,28 @@ def init_staff(app, db, store):
         crm_log.info("CRM vincular numero=%s por %s", tel, flask_g.staff.name)
         res = res if isinstance(res, dict) else {}
         return jsonify({"ok": True, "id": res.get("id"), "codigo": str(res.get("codigo") or "")[:20]})
+
+    def _crm_qr_fields(res):
+        res = res if isinstance(res, dict) else {}
+        png = res.get("qr_png")
+        if not (isinstance(png, str) and png.startswith("data:image/png;base64,") and len(png) < 200000):
+            png = None
+        tel = _digits(res.get("telefono"))[:20] or None
+        qr = res.get("qr")
+        return {"qr_png": png, "qr": qr[:600] if isinstance(qr, str) else None, "telefono": tel}
+
+    @crm_route("/staff/api/crm/numeros/<nid>/qr", ["GET"], admin=True)
+    def numeros_qr(nid):
+        nid = _crm_id(nid)
+        if not nid:
+            return _err("Número no válido")
+        bad, res = _crm_call("puente", "GET", f"/crm/numeros/{quote(nid, safe='')}/qr")
+        if bad:
+            return bad
+        estado = res.get("estado") if isinstance(res, dict) else None
+        if estado not in ("vinculando", "conectado", "cerrado"):
+            estado = "vinculando"
+        return jsonify({"ok": True, "estado": estado, **_crm_qr_fields(res)})
 
     @crm_route("/staff/api/crm/numeros/<nid>", ["DELETE"], admin=True)
     def numeros_borrar(nid):
