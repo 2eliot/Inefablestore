@@ -14778,12 +14778,18 @@ def create_order():
         # Gift Cards solo se venden a usuarios logueados: así los códigos
         # comprados quedan visibles en "Mis códigos" de su perfil.
         session_user = session.get("user") or {}
+        # Flop IA (chat) crea órdenes desde su servidor: entra con su clave interna.
+        # Por WhatsApp también vende Gift Cards: el código se lo entrega en el chat.
+        flop_token = (os.environ.get("FLOP_IA_ORDER_TOKEN") or "").strip()
+        sent_flop_token = str(request.headers.get("X-Flop-Token") or "").strip()
+        is_flop_order = bool(flop_token and sent_flop_token
+                             and _hmac_module.compare_digest(sent_flop_token.encode(), flop_token.encode()))
         try:
             pkg_for_checks = StorePackage.query.get(gid)
         except Exception:
             pkg_for_checks = None
         if pkg_for_checks and str(pkg_for_checks.category or "").strip().lower() in ("gift", "gif", "giftcards"):
-            if not session_user:
+            if not session_user and not is_flop_order:
                 return jsonify({
                     "ok": False,
                     "error": "Debes iniciar sesión para comprar Gift Cards",
@@ -14842,11 +14848,6 @@ def create_order():
         if payer_movement_type and payer_movement_type not in ("GENERIC", "MOVIL_PAY", "TRANSFER"):
             payer_movement_type = ""
 
-        # Flop IA (chat) crea órdenes desde su servidor: entra con su clave interna
-        flop_token = (os.environ.get("FLOP_IA_ORDER_TOKEN") or "").strip()
-        sent_flop_token = str(request.headers.get("X-Flop-Token") or "").strip()
-        is_flop_order = bool(flop_token and sent_flop_token
-                             and _hmac_module.compare_digest(sent_flop_token.encode(), flop_token.encode()))
         if _login_required_to_buy() and not session_user and not is_flop_order:
             return jsonify({"ok": False, "error": "Inicia sesión para comprar", "login_required": True}), 401
         profile_user = None
