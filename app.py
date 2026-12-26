@@ -6782,7 +6782,16 @@ def _pabilo_verify_payment_once(
             if not match_info.get("amount_present"):
                 mismatch_reasons.append("Pabilo no devolvió el monto pagado")
             elif not match_info.get("amount_equal_or_greater"):
-                mismatch_reasons.append("el monto devuelto por Pabilo es menor al de la orden")
+                def _bs(value):
+                    try:
+                        numero = f"{float(value):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                        return f"Bs. {numero}"
+                    except (TypeError, ValueError):
+                        return f"Bs. {value}"
+                pagado = " / ".join(_bs(v) for v in (match_info.get("amount_candidates") or []))
+                esperado = _bs(match_info.get("expected_amount"))
+                mismatch_reasons.append(
+                    f"el monto devuelto por Pabilo ({pagado}) es menor al de la orden ({esperado})")
 
             return {
                 "ok": True,
