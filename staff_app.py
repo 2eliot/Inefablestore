@@ -17,6 +17,7 @@ la tienda se toman de ese diccionario en el momento de usarlas.
 """
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -24,10 +25,11 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from urllib.parse import quote
 from functools import wraps
 
 from flask import g as flask_g
-from flask import jsonify, request
+from flask import jsonify, make_response, render_template, request
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -48,6 +50,26 @@ _REF_LOCK_BASE = 7_300_000_000
 LIVE_PRICES_TTL_S = 600
 IVA_MODES = ("precio", "incluido", "ganancia")
 _WEEKDAYS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+
+# --- CRM de WhatsApp
+CRM_TIMEOUT_S = 5
+CRM_LINK_TIMEOUT_S = 30
+CRM_MEDIA_TIMEOUT_S = 15
+CRM_TEXT_MAX = 4000
+CRM_RATE_WINDOW_S = 60
+CRM_RATE_MAX = 240  # por perfil y minuto (el sondeo cada 3 s gasta ~40)
+CRM_MODES = ("flop", "persona", "auto")
+CRM_ID_RE = re.compile(r"^[A-Za-z0-9_.:@=\-]+$")
+CRM_MEDIA_TYPES = ("image/", "audio/", "video/", "application/pdf")
+
+
+def _crm_http(method, url, headers, params=None, body=None, timeout=CRM_TIMEOUT_S):
+    """Una sola llamada HTTP; los tests la sustituyen por un puente falso.
+    Devuelve (status, content_type, bytes)."""
+    import requests
+    r = requests.request(method, url, headers=headers, params=params, json=body if method in ("POST", "PUT") else None,
+                         timeout=timeout, allow_redirects=False)
+    return r.status_code, r.headers.get("Content-Type", ""), r.content
 
 
 def _digits(value) -> str:
@@ -1279,6 +1301,275 @@ def init_staff(app, db, store):
             "today": today.isoformat(), "is_admin": bool(me.is_admin), "settings": settings, "profiles": out,
         })
 
+    # ====================================================== CRM de WhatsApp
+    # Proxy hacia el puente de WhatsApp (PUENTE_*) y hacia los turnos de Flop (FLOP_*).
+    # Los tokens viven solo en el servidor: el navegador solo manda su token de perfil.
+    crm_log = logging.getLogger("staff_crm")
+    _crm_hits = {}
+    _crm_hits_lock = threading.Lock()
+
+    def _crm_limited(profile_id) -> bool:
+        now = time.time()
+        with _crm_hits_lock:
+            q = [t for t in _crm_hits.get(profile_id, []) if now - t < CRM_RATE_WINDOW_S]
+            if len(q) >= CRM_RATE_MAX:
+                _crm_hits[profile_id] = q
+                return True
+            q.append(now)
+            _crm_hits[profile_id] = q
+            if len(_crm_hits) > 500:
+                for k in [k for k, v in _crm_hits.items() if not v or now - v[-1] > CRM_RATE_WINDOW_S]:
+                    _crm_hits.pop(k, None)
+        return False
+
+    def _crm_env(kind):
+        """(base_url, cabeceras) o None si falta el token."""
+        if kind == "puente":
+            token = (os.environ.get("PUENTE_TOKEN") or "").strip()
+            base = (os.environ.get("PUENTE_URL") or "http://127.0.0.1:5011").strip().rstrip("/")
+            return (base, {"Authorization": f"Bearer {token}"}) if token else None
+        token = (os.environ.get("FLOP_ADMIN_TOKEN") or "").strip()
+        base = (os.environ.get("FLOP_URL") or "http://127.0.0.1:8765").strip().rstrip("/")
+        return (base, {"X-Flop-Admin": token}) if token else None
+
+    def _crm_call(kind, method, path, params=None, body=None, timeout=CRM_TIMEOUT_S, raw=False):
+        """Llama al puente/Flop. Devuelve (respuesta_flask_de_error | None, datos).
+        Con raw=True los datos son (bytes, content_type)."""
+        env = _crm_env(kind)
+        nombre = "el puente de WhatsApp" if kind == "puente" else "Flop"
+        if not env:
+            return _err(f"El CRM no está configurado en el servidor (falta el token de {nombre}).", 503), None
+        base, headers = env
+        try:
+            status, ctype, content = _crm_http(method, base + path, headers, params, body, timeout)
+        except Exception as exc:
+            crm_log.warning("CRM %s %s sin respuesta: %s", kind, method, type(exc).__name__)
+            return _err(f"No responde {nombre}. Inténtalo en unos segundos.", 503), None
+        if status >= 400:
+            crm_log.warning("CRM %s %s %s -> %s", kind, method, path.split("?")[0][:60], status)
+            if status == 404:
+                return _err("No encontrado", 404), None
+            if status in (400, 422):
+                return _err("El servicio rechazó la petición", 400), None
+            return _err(f"{nombre[0].upper() + nombre[1:]} devolvió un error ({status}).", 502), None
+        if raw:
+            return None, (content, ctype)
+        try:
+            return None, json.loads(content.decode("utf-8") or "null")
+        except Exception:
+            return _err(f"Respuesta no válida de {nombre}.", 502), None
+
+    def crm_route(rule, methods, admin=False):
+        """Ruta del CRM: autenticación de perfiles + límite de peticiones por perfil."""
+        def deco(fn):
+            @app.route(rule, methods=methods, endpoint="crm_" + fn.__name__)
+            @staff_auth(admin=admin)
+            @wraps(fn)
+            def wrapper(*a, **kw):
+                if _crm_limited(flask_g.staff.id):
+                    return _err("Demasiadas peticiones, espera un momento.", 429)
+                return fn(*a, **kw)
+            return wrapper
+        return deco
+
+    def _crm_id(value, maxlen=64):
+        v = str(value or "")
+        return v if CRM_ID_RE.match(v) and len(v) <= maxlen else None
+
+    def _crm_ts(value):
+        v = str(value or "").strip()
+        return v if v.isdigit() and len(v) <= 16 else None
+
+    @crm_route("/staff/api/crm/numeros", ["GET"])
+    def numeros_list():
+        bad, data = _crm_call("puente", "GET", "/crm/numeros")
+        if bad:
+            return bad
+        return jsonify({"ok": True, "numeros": data if isinstance(data, list) else []})
+
+    @crm_route("/staff/api/crm/numeros", ["POST"], admin=True)
+    def numeros_vincular():
+        data = request.get_json(silent=True) or {}
+        tel = _digits(data.get("telefono"))
+        if not (8 <= len(tel) <= 15):
+            return _err("Escribe el número con código de país, solo dígitos (ej. 58412…)")
+        bad, res = _crm_call("puente", "POST", "/crm/numeros", body={"telefono": tel}, timeout=CRM_LINK_TIMEOUT_S)
+        if bad:
+            return bad
+        crm_log.info("CRM vincular numero=%s por %s", tel, flask_g.staff.name)
+        res = res if isinstance(res, dict) else {}
+        return jsonify({"ok": True, "id": res.get("id"), "codigo": str(res.get("codigo") or "")[:20]})
+
+    @crm_route("/staff/api/crm/numeros/<nid>", ["DELETE"], admin=True)
+    def numeros_borrar(nid):
+        nid = _crm_id(nid)
+        if not nid:
+            return _err("Número no válido")
+        bad, _ = _crm_call("puente", "DELETE", f"/crm/numeros/{quote(nid, safe='')}")
+        if bad:
+            return bad
+        crm_log.info("CRM borrar numero=%s por %s", nid, flask_g.staff.name)
+        return jsonify({"ok": True})
+
+    @crm_route("/staff/api/crm/chats", ["GET"])
+    def chats_list():
+        params = {}
+        numero = request.args.get("numero")
+        if numero:
+            numero = _crm_id(numero)
+            if not numero:
+                return _err("Número no válido")
+            params["numero"] = numero
+        q = (request.args.get("q") or "").strip()[:80]
+        if q:
+            params["q"] = q
+        bad, data = _crm_call("puente", "GET", "/crm/chats", params=params)
+        if bad:
+            return bad
+        return jsonify({"ok": True, "chats": data if isinstance(data, list) else []})
+
+    @crm_route("/staff/api/crm/chats/<numero>/<chat>/mensajes", ["GET"])
+    def chat_mensajes(numero, chat):
+        numero, chat = _crm_id(numero), _crm_id(chat, 80)
+        if not numero or not chat:
+            return _err("Chat no válido")
+        params = {}
+        antes = request.args.get("antes")
+        if antes:
+            antes = _crm_ts(antes)
+            if not antes:
+                return _err("Parámetro «antes» no válido")
+            params["antes"] = antes
+        try:
+            params["limite"] = max(1, min(int(request.args.get("limite") or 50), 100))
+        except ValueError:
+            return _err("Parámetro «limite» no válido")
+        bad, data = _crm_call("puente", "GET", f"/crm/chats/{quote(numero, safe='')}/{quote(chat, safe='')}/mensajes", params=params)
+        if bad:
+            return bad
+        return jsonify({"ok": True, "mensajes": data if isinstance(data, list) else []})
+
+    @crm_route("/staff/api/crm/media/<mid>", ["GET"])
+    def chat_media(mid):
+        mid = _crm_id(mid, 128)
+        if not mid:
+            return _err("Archivo no válido")
+        bad, res = _crm_call("puente", "GET", f"/crm/media/{quote(mid, safe='')}", timeout=CRM_MEDIA_TIMEOUT_S, raw=True)
+        if bad:
+            return bad
+        content, ctype = res
+        ctype = (ctype or "").split(";")[0].strip().lower()
+        if not ctype.startswith(CRM_MEDIA_TYPES):
+            ctype = "application/octet-stream"
+        resp = flask_g_response(content, ctype)
+        return resp
+
+    def flask_g_response(content, ctype):
+        from flask import Response
+        resp = Response(content, mimetype=ctype)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Cache-Control"] = "private, max-age=3600"
+        return resp
+
+    @crm_route("/staff/api/crm/chats/<numero>/<chat>/enviar", ["POST"])
+    def chat_enviar(numero, chat):
+        numero, chat = _crm_id(numero), _crm_id(chat, 80)
+        if not numero or not chat:
+            return _err("Chat no válido")
+        data = request.get_json(silent=True) or {}
+        texto = str(data.get("texto") or "").strip()
+        if not texto:
+            return _err("Escribe un mensaje")
+        if len(texto) > CRM_TEXT_MAX:
+            return _err(f"El mensaje es muy largo (máximo {CRM_TEXT_MAX} caracteres)")
+        autor = flask_g.staff.name
+        bad, res = _crm_call("puente", "POST", f"/crm/chats/{quote(numero, safe='')}/{quote(chat, safe='')}/enviar",
+                             body={"texto": texto, "autor": autor})
+        if bad:
+            return bad
+        crm_log.info("CRM enviar perfil=%s numero=%s chat=%s largo=%d", autor, numero, chat, len(texto))
+        return jsonify({"ok": True, "id": (res or {}).get("id") if isinstance(res, dict) else None})
+
+    @crm_route("/staff/api/crm/chats/<numero>/<chat>/leido", ["POST"])
+    def chat_leido(numero, chat):
+        numero, chat = _crm_id(numero), _crm_id(chat, 80)
+        if not numero or not chat:
+            return _err("Chat no válido")
+        bad, _ = _crm_call("puente", "POST", f"/crm/chats/{quote(numero, safe='')}/{quote(chat, safe='')}/leido", body={})
+        if bad:
+            return bad
+        return jsonify({"ok": True})
+
+    @crm_route("/staff/api/crm/turno/<chat>", ["GET"])
+    def turno_get(chat):
+        chat = _crm_id(chat, 80)
+        if not chat:
+            return _err("Chat no válido")
+        bad, data = _crm_call("flop", "GET", "/api/wa/turnos", params={"de": chat})
+        if bad:
+            return bad
+        data = data if isinstance(data, dict) else {}
+        return jsonify({"ok": True, "modo": data.get("modo") or "auto",
+                        "bot_activo": data.get("bot_activo"), "pausa": data.get("pausa")})
+
+    @crm_route("/staff/api/crm/turno/<chat>", ["POST"])
+    def turno_set(chat):
+        chat = _crm_id(chat, 80)
+        if not chat:
+            return _err("Chat no válido")
+        modo = str((request.get_json(silent=True) or {}).get("modo") or "")
+        if modo not in CRM_MODES:
+            return _err("Modo no válido (flop, persona o auto)")
+        bad, _ = _crm_call("flop", "POST", "/api/wa/turno", body={"de": chat, "modo": modo})
+        if bad:
+            return bad
+        crm_log.info("CRM turno perfil=%s chat=%s modo=%s", flask_g.staff.name, chat, modo)
+        return jsonify({"ok": True, "modo": modo})
+
+    @crm_route("/staff/api/crm/config", ["GET"])
+    def config_get():
+        bad, data = _crm_call("flop", "GET", "/api/wa/config")
+        if bad:
+            return bad
+        return jsonify({"ok": True, "solo_noche": bool((data or {}).get("solo_noche")) if isinstance(data, dict) else False})
+
+    @crm_route("/staff/api/crm/config", ["POST"], admin=True)
+    def config_set():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data.get("solo_noche"), bool):
+            return _err("«solo_noche» debe ser verdadero o falso")
+        bad, _ = _crm_call("flop", "POST", "/api/wa/config", body={"solo_noche": data["solo_noche"]})
+        if bad:
+            return bad
+        crm_log.info("CRM config solo_noche=%s por %s", data["solo_noche"], flask_g.staff.name)
+        return jsonify({"ok": True, "solo_noche": data["solo_noche"]})
+
+    # Página del CRM (la página no lleva datos: todo entra por la API con el token del perfil).
+    @app.route("/staff/crm", methods=["GET"])
+    def staff_crm_page():
+        resp = make_response(render_template("staff_crm.html"))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.route("/staff/crm/manifest.json", methods=["GET"])
+    def staff_crm_manifest():
+        resp = jsonify({
+            "name": "CRM WhatsApp - Inefable", "short_name": "CRM", "start_url": "/staff/crm",
+            "scope": "/staff/", "display": "standalone", "background_color": "#050609", "theme_color": "#050609",
+            "icons": [{"src": "/staff/crm/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
+        })
+        resp.mimetype = "application/manifest+json"
+        return resp
+
+    @app.route("/staff/crm/icon.svg", methods=["GET"])
+    def staff_crm_icon():
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="20" fill="#050609"/>'
+               '<path d="M20 26h56a6 6 0 0 1 6 6v28a6 6 0 0 1-6 6H44L28 80V66h-8a6 6 0 0 1-6-6V32a6 6 0 0 1 6-6z" fill="#3ee07f"/></svg>')
+        from flask import Response
+        resp = Response(svg, mimetype="image/svg+xml")
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+        return resp
+
     return {"StaffProfile": StaffProfile, "StaffSession": StaffSession, "StaffLookup": StaffLookup,
             "StaffRefTag": StaffRefTag, "find_usage": _find_usage, "bank_lookup": _bank_lookup,
-            "manual_ref_used": _manual_ref_used}
+            "manual_ref_used": _manual_ref_used, "crm_hits": _crm_hits}

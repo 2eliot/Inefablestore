@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050609">
+<meta name="robots" content="noindex,nofollow">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CRM">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/staff/crm/manifest.json">
+<link rel="icon" href="/staff/crm/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/staff/crm/icon.svg">
+<title>CRM WhatsApp</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;height:100%;background:#050609;color:#eaeaea;font-family:'Outfit',Helvetica,Arial,sans-serif;font-size:16px}
+button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
+button{cursor:pointer}
+:root{--bg:#050609;--card:#0e1118;--card2:#151a24;--line:#222937;--mut:#8b94a5;--ok:#3ee07f;--a:#1e6fd9;--b:#8a4fd8;--warn:#f0b429;--bad:#ef5350}
+#app{display:flex;flex-direction:column;height:100%;max-width:760px;margin:0 auto}
+.hidden{display:none!important}
+header{display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;background:var(--card);border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0;flex:1}
+header .who{font-size:13px;color:var(--mut)}
+.btn{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 14px}
+.btn.ok{background:var(--ok);color:#04130a;border-color:var(--ok);font-weight:600}
+.btn.bad{background:transparent;border-color:var(--bad);color:var(--bad)}
+.btn.sm{padding:6px 10px;font-size:14px}
+.btn:disabled{opacity:.5}
+nav.tabs{display:flex;background:var(--card);border-bottom:1px solid var(--line)}
+nav.tabs button{flex:1;padding:12px 4px;background:none;border:0;border-bottom:3px solid transparent;color:var(--mut)}
+nav.tabs button.on{color:var(--ok);border-bottom-color:var(--ok);font-weight:600}
+main{flex:1;min-height:0;position:relative;overflow:hidden}
+.view{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+input[type=text],input[type=password],input[type=search],input[type=tel],select,textarea{width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--ok)}
+.bar{display:flex;gap:8px;padding:10px;position:sticky;top:0;background:var(--bg);z-index:2}
+.bar select{width:42%}
+.chat{display:flex;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);align-items:center}
+.chat:active{background:var(--card)}
+.avatar{width:44px;height:44px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--ok);flex:none}
+.cmid{flex:1;min-width:0}
+.crow{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+.cname{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctime{font-size:12px;color:var(--mut);flex:none}
+.clast{color:var(--mut);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.tags{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
+.tag{font-size:11px;padding:2px 8px;border-radius:20px;background:var(--card2);border:1px solid var(--line);color:var(--mut)}
+.tag.flop{color:#7db4ff;border-color:#1e4a8a}
+.tag.persona{color:#c9a3ff;border-color:#59339a}
+.tag.auto{color:var(--ok);border-color:#1d6b3d}
+.badge{background:var(--ok);color:#04130a;font-weight:700;font-size:12px;min-width:22px;height:22px;border-radius:11px;padding:0 6px;display:flex;align-items:center;justify-content:center;flex:none}
+.empty{padding:40px 20px;text-align:center;color:var(--mut)}
+.msg{padding:10px 14px;margin:10px;border-radius:10px;background:#2a1a1a;border:1px solid var(--bad);color:#ffb4b2}
+/* chat abierto */
+#chatview{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);z-index:5}
+.chead{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line)}
+.chead .t{flex:1;min-width:0}
+.chead .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chead .t small{color:var(--mut)}
+.modes{display:flex;gap:6px;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line)}
+.modes button{flex:1;padding:8px 2px;border-radius:10px;border:1px solid var(--line);background:var(--card2);font-size:14px;color:var(--mut)}
+.modes button.on{border-color:var(--ok);color:var(--ok);font-weight:600}
+#msgs{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
+.b{max-width:82%;padding:8px 11px;border-radius:14px;line-height:1.3;word-wrap:break-word;overflow-wrap:anywhere;white-space:pre-wrap;font-size:15px}
+.b .meta{display:block;font-size:11px;opacity:.7;margin-top:3px;text-align:right;white-space:normal}
+.b.cli{align-self:flex-start;background:var(--card2);border-bottom-left-radius:4px}
+.b.flop{align-self:flex-end;background:var(--a);border-bottom-right-radius:4px}
+.b.per{align-self:flex-end;background:var(--b);border-bottom-right-radius:4px}
+.b img{max-width:200px;max-height:200px;border-radius:8px;display:block;cursor:zoom-in;margin-bottom:4px}
+.b audio{max-width:240px;display:block}
+.b video{max-width:240px;border-radius:8px;display:block}
+.older{align-self:center}
+.composer{display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);align-items:flex-end}
+.composer textarea{resize:none;max-height:120px;flex:1}
+#zoom{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:50;display:flex;align-items:center;justify-content:center}
+#zoom img{max-width:100%;max-height:100%}
+/* números / ajustes */
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:10px;padding:14px}
+.numrow{display:flex;align-items:center;gap:10px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:none}
+.dot.conectado{background:var(--ok)}.dot.vinculando{background:var(--warn)}.dot.desconectado{background:var(--bad)}.dot.cerrado{background:#555}
+.code{font-size:38px;letter-spacing:4px;font-weight:800;text-align:center;color:var(--ok);padding:16px 0;user-select:all}
+ol.how{color:var(--mut);padding-left:20px;line-height:1.6;margin:8px 0}
+.switch{display:flex;align-items:center;gap:12px}
+.switch input{width:24px;height:24px;accent-color:var(--ok)}
+.login{padding:30px 20px}
+.login h2{margin:0 0 16px}
+.login label{display:block;margin:12px 0 6px;color:var(--mut);font-size:14px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.modal .sheet{background:var(--card);width:100%;max-width:760px;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));border:1px solid var(--line)}
+.row{display:flex;gap:8px;margin-top:12px}.row .btn{flex:1}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="loginview" class="login hidden">
+    <h2>CRM WhatsApp</h2>
+    <label for="lprofile">Perfil</label>
+    <select id="lprofile"></select>
+    <label for="lpass">Clave</label>
+    <input id="lpass" type="password" autocomplete="current-password">
+    <div id="lerr" class="msg hidden"></div>
+    <div class="row"><button id="lgo" class="btn ok">Entrar</button></div>
+  </div>
+
+  <div id="shell" class="hidden" style="display:flex;flex-direction:column;height:100%">
+    <header><h1>CRM WhatsApp</h1><span class="who" id="who"></span><button class="btn sm" id="logout">Salir</button></header>
+    <nav class="tabs" id="tabs">
+      <button data-tab="chats" class="on">Chats</button>
+      <button data-tab="numeros">Números</button>
+      <button data-tab="ajustes">Ajustes</button>
+    </nav>
+    <main>
+      <section class="view" id="v-chats">
+        <div class="bar"><input type="search" id="q" placeholder="Buscar chat…" autocomplete="off"><select id="fnum"><option value="">Todos los números</option></select></div>
+        <div id="cerr" class="msg hidden"></div>
+        <div id="chatlist"></div>
+      </section>
+      <section class="view hidden" id="v-numeros">
+        <div id="nerr" class="msg hidden"></div>
+        <div id="numlist"></div>
+        <div class="row" style="padding:0 10px"><button class="btn ok hidden" id="addnum">Vincular número</button></div>
+      </section>
+      <section class="view hidden" id="v-ajustes">
+        <div id="aerr" class="msg hidden"></div>
+        <div class="card">
+          <label class="switch"><input type="checkbox" id="solonoche"><span>Flop solo de noche (8 pm–9 am)</span></label>
+          <p style="color:var(--mut);font-size:14px;margin:10px 0 0" id="anote"></p>
+        </div>
+      </section>
+      <section id="chatview" class="hidden">
+        <div class="chead"><button class="btn sm" id="back">←</button><div class="t"><b id="ctitle"></b><small id="csub"></small></div></div>
+        <div class="modes" id="modes">
+          <button data-m="auto">Auto</button><button data-m="flop">Flop atiende</button><button data-m="persona">Yo atiendo</button>
+        </div>
+        <div id="cverr" class="msg hidden"></div>
+        <div id="msgs"></div>
+        <div class="composer"><textarea id="txt" rows="1" maxlength="4000" placeholder="Escribe una respuesta…"></textarea><button class="btn ok" id="send">Enviar</button></div>
+      </section>
+    </main>
+  </div>
+</div>
+<div id="zoom" class="hidden"><img alt=""></div>
+<div id="modal" class="modal hidden"><div class="sheet" id="sheet"></div></div>
+
+<script>
+(function(){
+"use strict";
+var API="/staff/api/";
+var $=function(id){return document.getElementById(id)};
+var S={token:localStorage.getItem("crm_token")||"",profile:null,tab:"chats",numeros:[],chats:[],chatsKey:"",
+  open:null,msgs:[],msgIds:{},modes:{},modeAt:{},sent:{},blobs:{},timer:null,busy:false};
+
+function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function show(id,on){$(id).classList.toggle("hidden",!on)}
+function err(id,msg){var e=$(id);if(!e)return;e.textContent=msg||"";e.classList.toggle("hidden",!msg)}
+
+function api(path,opt){
+  opt=opt||{};
+  var h={"Authorization":"Bearer "+S.token};
+  if(opt.body!==undefined)h["Content-Type"]="application/json";
+  return fetch(API+path,{method:opt.method||"GET",headers:h,body:opt.body!==undefined?JSON.stringify(opt.body):undefined,cache:"no-store"})
+   .then(function(r){
+     if(r.status===401&&path!=="login"){doLogout(true);throw new Error("Sesión vencida")}
+     if(opt.raw)return r.ok?r.blob():r.json().then(function(j){throw new Error(j.error||"Error")});
+     return r.json().catch(function(){return{ok:false,error:"Respuesta no válida"}}).then(function(j){
+       if(!r.ok||j.ok===false)throw new Error(j.error||("Error "+r.status));
+       return j;
+     });
+   });
+}
+
+/* ---------- utilidades ---------- */
+function mask(n){
+  n=String(n||"").replace(/\D/g,"");
+  if(n.length<=6)return n||"?";
+  return "+"+n.slice(0,Math.min(3,n.length-6))+" ••• "+n.slice(-4);
+}
+function nameOf(c){return (c.nombre&&String(c.nombre).trim())||mask(c.chat)}
+function tsMs(t){t=Number(t)||0;return t<1e12?t*1000:t}
+function fmtTime(t){
+  if(!t)return"";var d=new Date(tsMs(t)),n=new Date();
+  var hm=("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2);
+  if(d.toDateString()===n.toDateString())return hm;
+  var y=new Date(n.getTime()-864e5);
+  if(d.toDateString()===y.toDateString())return "Ayer";
+  return ("0"+d.getDate()).slice(-2)+"/"+("0"+(d.getMonth()+1)).slice(-2);
+}
+function numLabel(id){
+  for(var i=0;i<S.numeros.length;i++){var n=S.numeros[i];if(String(n.id)===String(id)||String(n.telefono)===String(id))return n.nombre||mask(n.telefono)}
+  return mask(id);
+}
+var MODE_TXT={flop:"Flop",persona:"Persona",auto:"Auto"};
+function enc(s){return encodeURIComponent(s)}
+
+/* ---------- login ---------- */
+function showLogin(){
+  show("shell",false);show("loginview",true);
+  fetch(API+"profiles",{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){
+    var s=$("lprofile");s.textContent="";
+    (j.profiles||[]).forEach(function(p){var o=el("option",null,p.name);o.value=p.id;s.appendChild(o)});
+  }).catch(function(){err("lerr","No se pudieron cargar los perfiles")});
+}
+$("lgo").onclick=function(){
+  err("lerr","");
+  api("login",{method:"POST",body:{profile_id:Number($("lprofile").value),password:$("lpass").value}}).then(function(j){
+    S.token=j.token;S.profile=j.profile;localStorage.setItem("crm_token",j.token);$("lpass").value="";start();
+  }).catch(function(e){err("lerr",e.message)});
+};
+$("lpass").onkeydown=function(e){if(e.key==="Enter")$("lgo").click()};
+function doLogout(silent){
+  var t=S.token;
+  if(!silent&&t)fetch(API+"logout",{method:"POST",headers:{"Authorization":"Bearer "+t}}).catch(function(){});
+  localStorage.removeItem("crm_token");S.token="";S.profile=null;stopTimer();closeChat();
+  S.chats=[];S.chatsKey="";showLogin();
+}
+$("logout").onclick=function(){doLogout(false)};
+
+/* ---------- arranque / pestañas ---------- */
+function start(){
+  show("loginview",false);show("shell",true);
+  $("shell").style.display="flex";
+  $("who").textContent=S.profile.name;
+  $("addnum").classList.toggle("hidden",!S.profile.is_admin);
+  $("solonoche").disabled=!S.profile.is_admin;
+  $("anote").textContent=S.profile.is_admin?"":"Solo el administrador puede cambiar esto.";
+  setTab("chats");loadNumeros();startTimer();
+}
+function setTab(t){
+  S.tab=t;
+  [].forEach.call($("tabs").children,function(b){b.classList.toggle("on",b.dataset.tab===t)});
+  ["chats","numeros","ajustes"].forEach(function(x){show("v-"+x,x===t)});
+  if(t==="chats")loadChats();
+  if(t==="numeros")loadNumeros();
+  if(t==="ajustes")loadConfig();
+}
+$("tabs").onclick=function(e){var b=e.target.closest("button");if(b)setTab(b.dataset.tab)};
+
+function startTimer(){stopTimer();S.timer=setInterval(tick,3000)}
+function stopTimer(){if(S.timer){clearInterval(S.timer);S.timer=null}}
+function tick(){
+  if(document.hidden||!S.token)return;
+  if(S.tab==="chats")loadChats();
+  if(S.open)pollMsgs();
+}
+document.addEventListener("visibilitychange",function(){if(!document.hidden&&S.token)tick()});
+
+/* ---------- números ---------- */
+function loadNumeros(){
+  return api("crm/numeros").then(function(j){
+    S.numeros=j.numeros||[];err("nerr","");renderNumeros();fillFilter();
+  }).catch(function(e){err("nerr",e.message)});
+}
+var ESTADO={conectado:"Conectado",vinculando:"Vinculando…",desconectado:"Desconectado",cerrado:"Cerrado"};
+function renderNumeros(){
+  var box=$("numlist");box.textContent="";
+  if(!S.numeros.length)box.appendChild(el("div","empty","No hay números vinculados."));
+  S.numeros.forEach(function(n){
+    var c=el("div","card"),r=el("div","numrow");
+    r.appendChild(el("span","dot "+(n.estado||"")));
+    var m=el("div");m.style.flex="1";
+    m.appendChild(el("b",null,n.nombre||mask(n.telefono)));
+    m.appendChild(el("div",null,"")).style.cssText="color:#8b94a5;font-size:14px";
+    m.lastChild.textContent=mask(n.telefono)+" · "+(ESTADO[n.estado]||n.estado||"?");
+    r.appendChild(m);
+    if(S.profile&&S.profile.is_admin){
+      var d=el("button","btn bad sm","Borrar");d.onclick=function(){confirmDelete(n)};r.appendChild(d);
+    }
+    c.appendChild(r);box.appendChild(c);
+  });
+}
+function fillFilter(){
+  var s=$("fnum"),cur=s.value;s.textContent="";
+  var o=el("option",null,"Todos los números");o.value="";s.appendChild(o);
+  S.numeros.forEach(function(n){var o=el("option",null,n.nombre||mask(n.telefono));o.value=n.id;s.appendChild(o)});
+  s.value=cur;
+}
+function modal(build){var sh=$("sheet");sh.textContent="";build(sh);show("modal",true)}
+function closeModal(){show("modal",false);$("sheet").textContent=""}
+$("modal").onclick=function(e){if(e.target===$("modal")&&!$("sheet").dataset.lock)closeModal()};
+
+function confirmDelete(n){
+  modal(function(sh){
+    sh.appendChild(el("h3",null,"¿Borrar este número?"));
+    sh.appendChild(el("p",null,"Se cerrará la sesión de WhatsApp de "+(n.nombre||mask(n.telefono))+" y se quitará del CRM."));
+    var e=el("div","msg hidden");sh.appendChild(e);
+    var r=el("div","row"),no=el("button","btn","Cancelar"),yes=el("button","btn bad","Sí, borrar");
+    no.onclick=closeModal;
+    yes.onclick=function(){yes.disabled=true;api("crm/numeros/"+enc(n.id),{method:"DELETE"}).then(function(){closeModal();loadNumeros()})
+      .catch(function(x){yes.disabled=false;e.textContent=x.message;e.classList.remove("hidden")})};
+    r.appendChild(no);r.appendChild(yes);sh.appendChild(r);
+  });
+}
+$("addnum").onclick=function(){
+  modal(function(sh){
+    sh.appendChild(el("h3",null,"Vincular número"));
+    var i=el("input");i.type="tel";i.inputMode="numeric";i.placeholder="Con código de país, ej. 584121234567";sh.appendChild(i);
+    var e=el("div","msg hidden");sh.appendChild(e);
+    var r=el("div","row"),no=el("button","btn","Cerrar"),go=el("button","btn ok","Pedir código");
+    no.onclick=function(){closeModal();loadNumeros()};
+    go.onclick=function(){
+      var t=i.value.replace(/\D/g,"");
+      if(t.length<8||t.length>15){e.textContent="Escribe el número con código de país, solo dígitos.";e.classList.remove("hidden");return}
+      go.disabled=true;go.textContent="Pidiendo código…";e.classList.add("hidden");
+      api("crm/numeros",{method:"POST",body:{telefono:t}}).then(function(j){
+        sh.textContent="";
+        sh.appendChild(el("h3",null,"Código de vinculación"));
+        sh.appendChild(el("div","code",j.codigo||"—"));
+        var ol=el("ol","how");
+        ["Abre WhatsApp en el teléfono de ese número.","Ve a Dispositivos vinculados.","Toca «Vincular con número de teléfono».","Escribe el código de arriba."].forEach(function(t){ol.appendChild(el("li",null,t))});
+        sh.appendChild(ol);
+        var r2=el("div","row"),ok=el("button","btn ok","Listo");ok.onclick=function(){closeModal();loadNumeros()};r2.appendChild(ok);sh.appendChild(r2);
+      }).catch(function(x){go.disabled=false;go.textContent="Pedir código";e.textContent=x.message;e.classList.remove("hidden")});
+    };
+    r.appendChild(no);r.appendChild(go);sh.appendChild(r);setTimeout(function(){i.focus()},50);
+  });
+};
+
+/* ---------- ajustes ---------- */
+function loadConfig(){
+  api("crm/config").then(function(j){$("solonoche").checked=!!j.solo_noche;err("aerr","")}).catch(function(e){err("aerr",e.message)});
+}
+$("solonoche").onchange=function(){
+  var v=$("solonoche").checked;
+  api("crm/config",{method:"POST",body:{solo_noche:v}}).then(function(){err("aerr","")})
+   .catch(function(e){$("solonoche").checked=!v;err("aerr",e.message)});
+};
+
+/* ---------- lista de chats ---------- */
+var qTimer=null;
+$("q").oninput=function(){clearTimeout(qTimer);qTimer=setTimeout(function(){S.chatsKey="";loadChats()},350)};
+$("fnum").onchange=function(){S.chatsKey="";loadChats()};
+function loadChats(){
+  var p=[];
+  if($("fnum").value)p.push("numero="+enc($("fnum").value));
+  if($("q").value.trim())p.push("q="+enc($("q").value.trim()));
+  var mine=p.join("&");
+  return api("crm/chats"+(mine?"?"+mine:"")).then(function(j){
+    if(mine!==[$("fnum").value?"numero="+enc($("fnum").value):"",$("q").value.trim()?"q="+enc($("q").value.trim()):""].filter(Boolean).join("&"))return;
+    err("cerr","");S.chats=j.chats||[];
+    var key=JSON.stringify(S.chats);
+    refreshModes();
+    if(key!==S.chatsKey){S.chatsKey=key;renderChats()}
+  }).catch(function(e){err("cerr",e.message)});
+}
+function refreshModes(){
+  var now=Date.now(),n=0;
+  for(var i=0;i<S.chats.length&&n<3;i++){
+    var c=S.chats[i];
+    if(!S.modeAt[c.chat]||now-S.modeAt[c.chat]>45000){
+      S.modeAt[c.chat]=now;n++;
+      (function(id){api("crm/turno/"+enc(id)).then(function(j){
+        if(S.modes[id]!==j.modo){S.modes[id]=j.modo;renderChats()}
+      }).catch(function(){})})(c.chat);
+    }
+  }
+}
+function renderChats(){
+  var box=$("chatlist");box.textContent="";
+  if(!S.chats.length){box.appendChild(el("div","empty","No hay chats."));return}
+  S.chats.forEach(function(c){
+    var row=el("div","chat");
+    var nm=nameOf(c);
+    row.appendChild(el("div","avatar",(nm.replace(/[^A-Za-z0-9]/g,"").charAt(0)||"#").toUpperCase()));
+    var mid=el("div","cmid"),r1=el("div","crow");
+    r1.appendChild(el("span","cname",nm));
+    r1.appendChild(el("span","ctime",fmtTime(c.ultimo&&c.ultimo.ts)));
+    mid.appendChild(r1);
+    var r2=el("div","crow"),u=c.ultimo||{};
+    var last=(u.de_mi?"Tú: ":"")+(u.texto||"");
+    r2.appendChild(el("span","clast",last||"…"));
+    if(c.sin_leer>0)r2.appendChild(el("span","badge",c.sin_leer>99?"99+":String(c.sin_leer)));
+    mid.appendChild(r2);
+    var tg=el("div","tags");tg.appendChild(el("span","tag",numLabel(c.numero)));
+    var m=S.modes[c.chat];if(m)tg.appendChild(el("span","tag "+m,MODE_TXT[m]||m));
+    mid.appendChild(tg);row.appendChild(mid);
+    row.onclick=function(){openChat(c)};
+    box.appendChild(row);
+  });
+}
+
+/* ---------- chat abierto ---------- */
+function openChat(c){
+  S.open={numero:c.numero,chat:c.chat,nombre:nameOf(c)};S.msgs=[];S.msgIds={};
+  $("ctitle").textContent=S.open.nombre;
+  $("csub").textContent=mask(c.chat)+" · vía "+numLabel(c.numero);
+  $("msgs").textContent="";err("cverr","");show("chatview",true);
+  setModeUI(S.modes[c.chat]||"auto");
+  api("crm/turno/"+enc(c.chat)).then(function(j){S.modes[c.chat]=j.modo;setModeUI(j.modo)}).catch(function(){});
+  loadMsgs(true).then(markRead);
+}
+function closeChat(){S.open=null;show("chatview",false);S.chatsKey="";if(S.token&&S.tab==="chats")loadChats()}
+$("back").onclick=closeChat;
+function cpath(suffix){return "crm/chats/"+enc(S.open.numero)+"/"+enc(S.open.chat)+"/"+suffix}
+function markRead(){if(S.open)api(cpath("leido"),{method:"POST",body:{}}).then(function(){S.chatsKey="";}).catch(function(){})}
+
+function atBottom(){var m=$("msgs");return m.scrollHeight-m.scrollTop-m.clientHeight<80}
+function loadMsgs(first){
+  var o=S.open;
+  return api(cpath("mensajes")+"?limite=50").then(function(j){
+    if(S.open!==o)return;
+    err("cverr","");
+    var list=j.mensajes||[];
+    if(first){S.msgs=[];S.msgIds={};$("msgs").textContent="";addOlderBtn(list.length>=50)}
+    appendMsgs(list,first);
+  }).catch(function(e){if(S.open===o)err("cverr",e.message)});
+}
+function addOlderBtn(on){
+  var old=$("older");if(old)old.remove();
+  if(!on)return;
+  var b=el("button","btn sm older","Cargar anteriores");b.id="older";
+  b.onclick=function(){
+    var first=S.msgs[0];if(!first)return;var o=S.open;b.disabled=true;
+    api(cpath("mensajes")+"?limite=50&antes="+enc(first.ts)).then(function(j){
+      if(S.open!==o)return;
+      var list=(j.mensajes||[]).filter(function(m){return !S.msgIds[m.id]});
+      var box=$("msgs"),h=box.scrollHeight;
+      list.forEach(function(m){S.msgIds[m.id]=1});
+      S.msgs=list.concat(S.msgs);
+      var anchor=b.nextSibling;
+      list.forEach(function(m){box.insertBefore(bubble(m),anchor)});
+      box.scrollTop+=box.scrollHeight-h;
+      b.disabled=false;if((j.mensajes||[]).length<50)b.remove();
+    }).catch(function(e){b.disabled=false;err("cverr",e.message)});
+  };
+  $("msgs").insertBefore(b,$("msgs").firstChild);
+}
+function appendMsgs(list,forceScroll){
+  var fresh=list.filter(function(m){return !S.msgIds[m.id]});
+  if(!fresh.length)return;
+  var stick=forceScroll||atBottom(),box=$("msgs");
+  fresh.forEach(function(m){S.msgIds[m.id]=1;S.msgs.push(m);box.appendChild(bubble(m))});
+  if(stick)box.scrollTop=box.scrollHeight;
+  if(!forceScroll&&fresh.some(function(m){return !m.de_mi}))markRead();
+}
+function pollMsgs(){
+  var o=S.open;if(!o)return;
+  api(cpath("mensajes")+"?limite=30").then(function(j){if(S.open===o)appendMsgs(j.mensajes||[],false)}).catch(function(){});
+  if(!S.modeAt["o:"+o.chat]||Date.now()-S.modeAt["o:"+o.chat]>15000){
+    S.modeAt["o:"+o.chat]=Date.now();
+    api("crm/turno/"+enc(o.chat)).then(function(j){if(S.open===o){S.modes[o.chat]=j.modo;setModeUI(j.modo)}}).catch(function(){});
+  }
+}
+function bubble(m){
+  var cls=!m.de_mi?"cli":(m.autor==="persona"?"per":"flop");
+  var b=el("div","b "+cls);
+  if(m.media)mediaNode(b,m);
+  if(m.texto)b.appendChild(document.createTextNode(m.texto));
+  else if(!m.media)b.appendChild(document.createTextNode("["+(m.tipo||"mensaje")+"]"));
+  var who=cls==="per"?(S.sent[m.id]||m.autor_nombre||m.persona||m.perfil||"Persona"):(cls==="flop"?"Flop":"");
+  var meta=el("span","meta",(who?who+" · ":"")+fmtTime(m.ts));b.appendChild(meta);
+  b._m=m;return b;
+}
+function getBlob(id){
+  if(S.blobs[id])return S.blobs[id];
+  var p=api("crm/media/"+enc(id),{raw:true}).then(function(bl){return URL.createObjectURL(bl)});
+  p.catch(function(){delete S.blobs[id]});
+  S.blobs[id]=p;return p;
+}
+function mediaNode(b,m){
+  var t=m.tipo||"";
+  var holder=el("div",null,"");
+  b.appendChild(holder);
+  var ph=el("small",null,"Cargando archivo…");holder.appendChild(ph);
+  getBlob(m.id).then(function(url){
+    holder.textContent="";
+    if(t==="image"||t==="sticker"){
+      var im=el("img");im.src=url;im.alt="imagen";im.onclick=function(){$("zoom").firstChild.src=url;show("zoom",true)};holder.appendChild(im);
+    }else if(t==="audio"||t==="voice"||t==="ptt"){
+      var a=el("audio");a.controls=true;a.preload="none";a.src=url;holder.appendChild(a);
+    }else if(t==="video"){
+      var v=el("video");v.controls=true;v.preload="metadata";v.src=url;holder.appendChild(v);
+    }else{
+      var l=el("a",null,"Abrir archivo");l.href=url;l.target="_blank";l.rel="noopener";holder.appendChild(l);
+    }
+  }).catch(function(){holder.textContent="";holder.appendChild(el("small",null,"[archivo no disponible]"))});
+}
+$("zoom").onclick=function(){show("zoom",false);$("zoom").firstChild.src=""};
+
+function setModeUI(m){[].forEach.call($("modes").children,function(b){b.classList.toggle("on",b.dataset.m===m)})}
+$("modes").onclick=function(e){
+  var b=e.target.closest("button");if(!b||!S.open)return;
+  var o=S.open,m=b.dataset.m;
+  api("crm/turno/"+enc(o.chat),{method:"POST",body:{modo:m}}).then(function(){
+    S.modes[o.chat]=m;S.modeAt[o.chat]=Date.now();setModeUI(m);err("cverr","");S.chatsKey="";
+  }).catch(function(x){err("cverr",x.message)});
+};
+
+/* ---------- enviar ---------- */
+function autosize(){var t=$("txt");t.style.height="auto";t.style.height=Math.min(t.scrollHeight,120)+"px"}
+$("txt").oninput=autosize;
+function sendMsg(){
+  if(!S.open||S.busy)return;
+  var t=$("txt").value.trim();if(!t)return;
+  if(t.length>4000){err("cverr","El mensaje es muy largo (máx. 4000).");return}
+  S.busy=true;$("send").disabled=true;var o=S.open;
+  api(cpath("enviar"),{method:"POST",body:{texto:t}}).then(function(j){
+    $("txt").value="";autosize();err("cverr","");
+    if(j.id)S.sent[j.id]=S.profile.name;
+    api("crm/turno/"+enc(o.chat)).then(function(r){S.modes[o.chat]=r.modo;if(S.open===o)setModeUI(r.modo)}).catch(function(){});
+    return api(cpath("mensajes")+"?limite=30").then(function(j){if(S.open===o)appendMsgs(j.mensajes||[],true)});
+  }).catch(function(e){err("cverr",e.message)}).then(function(){S.busy=false;$("send").disabled=false});
+}
+$("send").onclick=sendMsg;
+
+/* ---------- inicio ---------- */
+if(S.token){
+  api("me").then(function(j){S.profile=j.profile;start()}).catch(function(){showLogin()});
+}else showLogin();
+})();
+</script>
+</body>
+</html>
