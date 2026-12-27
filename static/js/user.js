@@ -1,3 +1,12 @@
+// Fechas de la BD: vienen en UTC (a veces sin zona). Se muestran siempre en hora de Venezuela.
+function fechaVE(s, soloFecha) {
+  if (!s) return '';
+  const t = String(s);
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : t.replace(' ', 'T') + 'Z');
+  if (isNaN(d)) return t;
+  const o = soloFecha ? { day: '2-digit', month: '2-digit', year: '2-digit' } : {};
+  try { return d.toLocaleString('es-VE', { timeZone: 'America/Caracas', ...o }); } catch (_) { return d.toLocaleString(); }
+}
 document.addEventListener('DOMContentLoaded', () => {
   const nameInput = document.getElementById('profile-name');
   const emailInput = document.getElementById('profile-email');
@@ -166,7 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <span class="muted" style="font-size:11px;">Orden #${o.id}</span>
         </div>
         ${codesHtml}
-        <div class="muted" style="font-size:11px;">${o.created_at ? new Date(o.created_at).toLocaleString() : ''}</div>
+        <div class="muted" style="font-size:11px;">${o.created_at ? fechaVE(o.created_at) : ''}</div>
       `;
       myCodes.appendChild(row);
     });
@@ -232,7 +241,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <span>${o.package_name} • ${o.item_title}</span>
           <span style="display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid ${statusMeta.color};color:${statusMeta.color};font-weight:800;font-size:11px;">${statusMeta.label}</span>
         </div>
-        <div style="font-size:12px; color:#93c5b1;">Ref: ${o.reference} • ${new Date(o.created_at).toLocaleString()}</div>
+        <div style="font-size:12px; color:#93c5b1;">Ref: ${o.reference} • ${fechaVE(o.created_at)}</div>
         <div style="font-size:12px; color:#93c5b1;">Precio: $${Number(o.item_price_usd||0).toFixed(2)} (${o.method})</div>
         ${o.underpaid ? `<a href="/gracias/${encodeURIComponent(o.id)}" style="display:block;margin-top:8px;text-align:center;background:#f0a52a;color:#1a1205;font-weight:800;font-size:12px;padding:8px;border-radius:8px;text-decoration:none;">⚠️ Completar pago · faltan Bs ${Number(o.remaining || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</a>` : ''}
       `;
@@ -388,7 +397,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <span>Retiro ${fmtUSD(r.amount_usd)} • ${r.method.toUpperCase()}</span>
           <span style="display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid ${statusColor};color:${statusColor};font-weight:800;font-size:11px;">${r.status}</span>
         </div>
-        <div style="font-size:12px; color:#93c5b1;">${new Date(r.created_at).toLocaleString()}</div>
+        <div style="font-size:12px; color:#93c5b1;">${fechaVE(r.created_at)}</div>
       `;
       awList.appendChild(row);
     });
@@ -845,7 +854,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <span>${money(r.amount_usd)}</span>
           ${r.customer_id ? `<span>ID: ${escapeHtml(r.customer_id)}</span>` : ''}
           ${r.delivery_code ? `<span>Código: <strong>${escapeHtml(r.delivery_code)}</strong></span>` : ''}
-          <span>${r.created_at ? new Date(r.created_at).toLocaleString() : ''}</span>
+          <span>${r.created_at ? fechaVE(r.created_at) : ''}</span>
         </div>
       `;
       redeemList.appendChild(row);

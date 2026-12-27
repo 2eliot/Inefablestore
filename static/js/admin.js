@@ -1,3 +1,12 @@
+// Fechas de la BD: vienen en UTC (a veces sin zona). Se muestran siempre en hora de Venezuela.
+function fechaVE(s, soloFecha) {
+  if (!s) return '';
+  const t = String(s);
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : t.replace(' ', 'T') + 'Z');
+  if (isNaN(d)) return t;
+  const o = soloFecha ? { day: '2-digit', month: '2-digit', year: '2-digit' } : {};
+  try { return d.toLocaleString('es-VE', { timeZone: 'America/Caracas', ...o }); } catch (_) { return d.toLocaleString(); }
+}
 document.addEventListener('DOMContentLoaded', () => {
   console.log('admin.js loaded v32');
   const tabs = document.querySelectorAll('#adminTabs .tab');
@@ -115,7 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
     items.forEach(r => {
       const card = document.createElement('div');
       card.className = 'order-card';
-      const when = r.created_at ? new Date(r.created_at).toLocaleString() : '';
+      const when = r.created_at ? fechaVE(r.created_at) : '';
       card.innerHTML = `
         <div class="order-head">
           <div>
@@ -338,7 +347,7 @@ document.addEventListener('DOMContentLoaded', () => {
     minigamesWinnersList.innerHTML = items.map(item => {
       const statusClass = item.reward_status === 'completed' ? 'approved' : item.reward_status === 'processing' ? '' : 'rejected';
       const statusLabel = item.reward_status === 'completed' ? 'PREMIO ENTREGADO' : item.reward_status === 'processing' ? 'PREMIO EN PROCESO' : 'PREMIO CON ERROR';
-      const playedAt = item.played_at ? new Date(item.played_at).toLocaleString() : '';
+      const playedAt = item.played_at ? fechaVE(item.played_at) : '';
       const orderInfo = item.customer_zone ? `${item.customer_id} - ${item.customer_zone}` : (item.customer_id || '-');
       return `
         <div class="minigame-winner-row">
@@ -1558,7 +1567,7 @@ document.addEventListener('DOMContentLoaded', () => {
     items.forEach(r => {
       const tile = document.createElement('div');
       tile.className = 'order-tile';
-      const when = new Date(r.created_at).toLocaleString();
+      const when = fechaVE(r.created_at);
       const statusIcon = r.status === 'approved' ? 'OK' : r.status === 'rejected' ? 'X' : '...';
       const statusClass = r.status === 'approved' ? 'ok' : r.status === 'rejected' ? 'rej' : 'pend';
       const payoutLine = (r.method === 'pm')
@@ -1643,7 +1652,7 @@ document.addEventListener('DOMContentLoaded', () => {
     items.forEach(r => {
       const tile = document.createElement('div');
       tile.className = 'aff-wd-card';
-      const when = new Date(r.created_at).toLocaleString();
+      const when = fechaVE(r.created_at);
       const statusCls = r.status === 'approved' ? 'aff-status--active' : r.status === 'rejected' ? 'aff-status--inactive' : 'aff-status--pending';
       const statusTxt = r.status === 'approved' ? 'Aprobado' : r.status === 'rejected' ? 'Rechazado' : 'Pendiente';
       let payDetails = '';
@@ -3258,7 +3267,7 @@ window.refreshGallery = refreshGallery;
     items.forEach(v => {
       const tile = document.createElement('div');
       tile.className = 'aff-wd-card';
-      const when = v.created_at ? new Date(v.created_at).toLocaleString() : '-';
+      const when = v.created_at ? fechaVE(v.created_at) : '-';
       const statusCls = v.status === 'approved' ? 'aff-status--active' : v.status === 'rejected' ? 'aff-status--inactive' : 'aff-status--pending';
       const statusTxt = v.status === 'approved' ? 'Aprobado' : v.status === 'rejected' ? 'Rechazado' : 'Pendiente';
       const views = Number(v.views_declared || 0).toLocaleString('es-VE');
@@ -3735,7 +3744,7 @@ window.refreshGallery = refreshGallery;
         pabiloStateText = `${payProviderLabel} no aplica: ${pabiloEligibility.reason}`;
       }
       tile.setAttribute('data-is-auto', isAutoMapped ? '1' : '0');
-      const when = new Date(o.created_at).toLocaleString();
+      const when = fechaVE(o.created_at);
       const itemsArr = Array.isArray(o.items) ? o.items : [];
       const qtyTotal = itemsArr.length
         ? itemsArr.reduce((sum, it) => sum + parseInt(it.qty||1,10), 0)
@@ -5466,7 +5475,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!iso) return '';
     var d = new Date(iso.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(iso) ? iso : iso + 'Z');
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+    return d.toLocaleDateString('es-VE', { timeZone: 'America/Caracas', day: '2-digit', month: '2-digit', year: '2-digit' });
   }
 
   async function fetchUsers() {
