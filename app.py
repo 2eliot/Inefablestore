@@ -16273,10 +16273,16 @@ def _revendedores_pending_verification_loop():
 
                         if summary.get("processing_units", 0) <= 0 and summary.get("retryable_units", 0) > 0:
                             units = state.get("units") or []
-                            has_retries_left = any(
-                                (unit.get("status") or "") in ("failed", "not_found", "pending")
-                                and int(unit.get("attempt_count") or 0) < _REV_AUTO_RETRY_MAX_ATTEMPTS_PER_UNIT
-                                for unit in units
+                            # El reenvío siempre empieza por la PRIMERA unidad pendiente y se corta en cuanto
+                            # falla: el tope se mira en esa. Antes bastaba con que cualquier unidad tuviera
+                            # intentos libres; con 2 tarjetas y la 1.ª rechazada, la 2.ª (0 intentos, nunca
+                            # enviada) mantenía vivo el reintento y la 1.ª se reenvió 912 veces (orden 4965).
+                            retryables = [
+                                unit for unit in units
+                                if (unit.get("status") or "") in ("failed", "not_found", "pending")
+                            ]
+                            has_retries_left = bool(retryables) and (
+                                int(retryables[0].get("attempt_count") or 0) < _REV_AUTO_RETRY_MAX_ATTEMPTS_PER_UNIT
                             )
                             if has_retries_left:
                                 retry_result = _dispatch_order_auto_recharges(order, binance_auto=bool(state.get("binance_auto")))
