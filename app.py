@@ -14769,6 +14769,112 @@ def admin_orders_update_reference(oid: int):
         "changed": True,
     })
 
+
+_ADMIN_PLAYER_ID_RE = re.compile(r"^[0-9A-Za-z_-]{4,40}$")
+
+
+@app.route("/admin/orders/<int:oid>/player-id", methods=["POST"])
+def admin_orders_update_player_id(oid: int):
+    """Corrige el ID de jugador de una orden cuya recarga falló (p. ej. «ID de jugador incorrecto») y la reenvía.
+
+    Solo cambia las recargas que NO se entregaron ni están en curso (failed / not_found / pending) y que iban a ese
+    ID. Cada una recibe un external_order_id nuevo (sufijo -ID<n>) para que el proveedor la trate como un pedido
+    nuevo y no devuelva la respuesta guardada del intento fallido, y su contador de intentos vuelve a 0.
+    Orden aprobada → se reenvía en el acto (mismo camino y mismo lock que el botón «Procesar»)."""
+    user = session.get("user")
+    if not user or user.get("role") != "admin":
+        return jsonify({"ok": False, "error": "No autorizado"}), 401
+
+    data = request.get_json(silent=True) or {}
+    new_id = re.sub(r"\s+", "", str(data.get("player_id") or ""))
+    new_zone = re.sub(r"\s+", "", str(data.get("player_zone") or "")) if "player_zone" in data else None
+    if not _ADMIN_PLAYER_ID_RE.match(new_id):
+        return jsonify({"ok": False, "error": "Escribe un ID válido (solo números o letras, sin espacios)"}), 400
+    if new_zone and not _ADMIN_PLAYER_ID_RE.match(new_zone) and not new_zone.isdigit():
+        return jsonify({"ok": False, "error": "Zona ID inválida"}), 400
+
+    o = Order.query.get(oid)
+    if not o:
+        return jsonify({"ok": False, "error": "No existe"}), 404
+    if (o.status or "").lower() not in ("pending", "approved"):
+        return jsonify({"ok": False, "error": "Solo se puede corregir el ID de órdenes pendientes o con la recarga fallida"}), 409
+
+    old_id = re.sub(r"\s+", "", str(data.get("old_player_id") or o.customer_id or ""))
+    if new_id == old_id and new_zone in (None, str(o.customer_zone or "").strip()):
+        return jsonify({"ok": True, "changed": False})
+
+    lock_handle = _order_dispatch_lock_acquire(o.id)
+    if not lock_handle:
+        return jsonify({"ok": False, "error": "La orden se está procesando ahora mismo, intenta en unos segundos"}), 409
+    try:
+        db.session.refresh(o)
+        state = _load_order_automation_state(o)
+        units = _build_order_auto_recharge_units(o, state)
+        if any((u.get("status") or "") == "processing" for u in units):
+            return jsonify({"ok": False, "error": "Hay una recarga en verificación: espera a que termine"}), 409
+        afectadas = [u for u in units if str(u.get("player_id") or "") == old_id
+                     and (u.get("status") or "pending") in ("failed", "not_found", "pending")]
+        if units and not afectadas:
+            return jsonify({"ok": False, "error": f"No hay recargas sin entregar con el ID {old_id}"}), 409
+
+        # el ID vive en la orden y, en órdenes con varios IDs, en cada entrada de items_json
+        if str(o.customer_id or "").strip() == old_id:
+            o.customer_id = new_id
+            if new_zone is not None:
+                o.customer_zone = new_zone
+            o.customer_name = ""  # el nick era del ID equivocado
+        try:
+            entries = json.loads(o.items_json or "[]") if (o.items_json or "").strip() else []
+        except Exception:
+            entries = []
+        if isinstance(entries, list) and entries:
+            tocadas = False
+            for ent in entries:
+                if isinstance(ent, dict) and str(ent.get("customer_id") or "").strip() == old_id:
+                    ent["customer_id"] = new_id
+                    if new_zone is not None:
+                        ent["customer_zone"] = new_zone
+                    ent.pop("player_nick", None)
+                    tocadas = True
+            if tocadas:
+                o.items_json = json.dumps(entries, ensure_ascii=False)
+
+        claves = {u.get("unit_key") for u in afectadas}
+        if not state.get("units"):
+            state["units"] = units  # orden sin unidades guardadas (formato viejo): se guardan ya
+        for raw in state["units"]:
+            if isinstance(raw, dict) and raw.get("unit_key") in claves:
+                actual = str(raw.get("external_order_id") or f"INE-{o.id}")
+                previo = re.search(r"-ID(\d+)$", actual)
+                base = actual[:previo.start()] if previo else actual
+                n = int(previo.group(1)) + 1 if previo else 1
+                raw.update(external_order_id=f"{base}-ID{n}", status="failed", error="", attempt_count=0,
+                           player_name="", reference_no="", player_id=new_id)
+        historial = state.get("player_id_changes") or []
+        historial.append({"old": old_id, "new": new_id, "zone": new_zone, "units": sorted(claves),
+                          "by": user.get("email") or user.get("id"), "at": datetime.utcnow().isoformat()})
+        state["player_id_changes"] = historial[-10:]
+        state["error"] = ""
+        _save_order_automation_state(o, state)
+        db.session.commit()
+    finally:
+        _order_dispatch_lock_release(lock_handle, o.id)
+
+    payload = {"ok": True, "changed": True, "player_id": new_id, "units": len(afectadas), "dispatched": False}
+    if (o.status or "").lower() == "approved" and afectadas:
+        try:
+            result = _dispatch_order_auto_recharges(o, binance_auto=bool(state.get("binance_auto")))
+            summary = result.get("summary") or {}
+            if summary.get("total_units", 0) > 0 and summary.get("completed_units", 0) >= summary.get("total_units", 0):
+                _send_order_completed_email_if_needed(o)
+            payload.update(dispatched=True, webb_recarga={
+                "ok": bool(result.get("ok")), "error": result.get("error") or "",
+                "pending_verification": bool(result.get("pending_verification")), "summary": summary})
+        except Exception as exc:
+            payload.update(dispatched=False, error_envio=str(exc))
+    return jsonify(payload)
+
+
 def _public_base_url() -> str:
     """URL pública del sitio para los enlaces de retorno/webhook de Binance Pay."""
     if PUBLIC_BASE_URL:

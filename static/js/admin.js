@@ -3828,6 +3828,7 @@ window.refreshGallery = refreshGallery;
             ${activeVerifyProvider === 'ubii' && ['pending', 'approved', 'delivered'].includes(o.status) && !pabiloVerified ? `<button class="btn btn-verify-ubii" data-id="${o.id}">Verificar Ubii</button>` : ''}
             <button class="btn btn-approve" data-id="${o.id}" ${approveDisabled ? 'disabled' : ''}>${approveLabel}</button>
             ${isAutoMapped && processingAutoUnits > 0 ? `<button class="btn btn-verify-recharge" data-id="${o.id}">Verificar ${processingAutoUnits}</button>` : ''}
+            ${isAutoMapped && (rechargeFailed || o.status === 'pending') && processingAutoUnits === 0 && o.customer_id ? `<button class="btn btn-fix-player-id" data-id="${o.id}" data-player="${playerId}" data-zone="${fixMb(o.customer_zone || '')}" type="button" style="background:rgba(234,179,8,0.18);border:1px solid rgba(234,179,8,0.5);color:#fde68a;">Corregir ID</button>` : ''}
           </div>
           <button class="btn btn-reject" data-id="${o.id}" ${rejectDisabled ? 'disabled' : ''} style="background:#dc2626;">Rechazar</button>
         </div>
@@ -3977,6 +3978,47 @@ window.refreshGallery = refreshGallery;
         } finally {
           btnUbii.disabled = false;
           btnUbii.textContent = 'Verificar Ubii';
+        }
+        return;
+      }
+
+      const btnFixId = e.target.closest('.btn-fix-player-id');
+      if (btnFixId) {
+        const id = btnFixId.getAttribute('data-id');
+        const oldId = btnFixId.getAttribute('data-player') || '';
+        const oldZone = btnFixId.getAttribute('data-zone') || '';
+        const nextId = window.prompt(`ID de jugador correcto para la orden #${id}\n(ahora: ${oldId})`, oldId);
+        if (nextId === null) return;
+        const body = { player_id: String(nextId || '').replace(/\s+/g, ''), old_player_id: oldId };
+        if (oldZone) {
+          const nextZone = window.prompt('Zona ID', oldZone);
+          if (nextZone === null) return;
+          body.player_zone = String(nextZone || '').replace(/\s+/g, '');
+        }
+        if (body.player_id === oldId && (!oldZone || body.player_zone === oldZone)) { toast('El ID no cambió.', 'warning'); return; }
+        if (!window.confirm(`¿Cambiar el ID ${oldId} por ${body.player_id}${body.player_zone ? ' (' + body.player_zone + ')' : ''} y reenviar la recarga?`)) return;
+        try {
+          btnFixId.disabled = true;
+          btnFixId.textContent = 'Reenviando...';
+          const res = await fetch(`/admin/orders/${id}/player-id`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || 'No se pudo cambiar el ID');
+          const wr = data.webb_recarga || {};
+          const sm = wr.summary || {};
+          if (!data.dispatched) toast(data.error_envio ? `ID cambiado, pero el reenvío falló: ${data.error_envio}` : 'ID cambiado. La recarga se enviará al procesar la orden.', data.error_envio ? 'error' : 'success');
+          else if (sm.total_units && sm.completed_units >= sm.total_units) toast('ID cambiado y recarga completada ✅', 'success');
+          else if (wr.pending_verification) toast('ID cambiado. Recarga enviada, verificando…', 'success');
+          else toast(`ID cambiado, pero la recarga falló: ${wr.error || 'revisa la orden'}`, 'error');
+          await fetchOrders(ordersCurrentPage);
+        } catch (err) {
+          toast(err.message || 'Error cambiando el ID');
+        } finally {
+          btnFixId.disabled = false;
+          btnFixId.textContent = 'Corregir ID';
         }
         return;
       }
