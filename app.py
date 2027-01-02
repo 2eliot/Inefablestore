@@ -15136,9 +15136,10 @@ def create_order():
                 return _ver_error
             verified_nick = _ver_nick
 
-        # Blocklist check for player IDs
+        # Blocklist check for player IDs. Las órdenes de Flop IA (WhatsApp, con su clave interna) no la aplican:
+        # el dueño atiende por ahí a los IDs bloqueados en la web (2-ene); en la web siguen bloqueados.
         try:
-            if customer_id:
+            if customer_id and not is_flop_order:
                 blk = BlockedCustomer.query.filter(
                     db.func.lower(BlockedCustomer.customer_id) == customer_id.lower(),
                     BlockedCustomer.active == True
@@ -15160,7 +15161,7 @@ def create_order():
                     return _x_error
                 _extra_players[(_xcid, _xzone)] = _x_nick
             try:
-                _xblk = BlockedCustomer.query.filter(
+                _xblk = None if is_flop_order else BlockedCustomer.query.filter(
                     db.func.lower(BlockedCustomer.customer_id) == _xcid.lower(),
                     BlockedCustomer.active == True
                 ).first()
